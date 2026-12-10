@@ -188,7 +188,7 @@ const CONFIG = {
     windLen: [5, 9],           // 一陣風吹幾秒：慢慢變大、再慢慢停掉
     windHigh: 2.0,             // 飛到最高時，風聲是地面附近的幾倍大
     windTone: 360,             // 風的音色（Hz）：越小越低沉，越大越像「咻」
-    leaves: 0.35,              // 樹葉的沙沙聲：跟著風一起，有風才響；聲音從最近的那棵大樹傳來（越近越大聲）
+    leaves: 0.28,              // 樹葉的沙沙聲（原本 0.35）：跟著風一起，有風才響；聲音從最近的那棵大樹傳來（越近越大聲）
     creak: 0.35,               // 廢墟嘎吱聲：生鏽鐵皮、招牌、汽車被風吹動
     creakEvery: [12, 30],      // 隔幾秒嘎吱一次（風大的時候比較快）
     drip: 0.2,                 // 地底滴水聲：水滴落進冷卻池
@@ -1765,17 +1765,35 @@ function loopNoise(ctx, seconds, brown) {
   return src;
 }
 
-// 樹葉沙沙聲的樣本：底下一點點雜訊，再隨機撒很多很短的「沙」（每秒約 30 下，每下 0.02～0.08 秒，大小不一）
+// 樹葉沙沙聲的樣本。第一版是「很多很短的沙，平均撒在時間上」→ 使用者說聽起來像下雨（雨滴就是這樣：密度固定、又短又尖）。
+// 改成樹葉的樣子：樹枝被風吹得來回擺動（一兩秒一波），擺到最大時很多片葉子一起「唰——」，擺回來時幾乎沒聲音；
+// 每一下比較長、比較柔（慢慢起來再消失），不是尖尖的「滴」
 function rustleBuffer(ctx, seconds) {
   const sr = ctx.sampleRate, n = Math.floor(sr * seconds);
   const buf = ctx.createBuffer(2, n, sr);
   for (let ch = 0; ch < 2; ch++) {
-    const d = buf.getChannelData(ch), env = new Float32Array(n).fill(0.12);
-    for (let k = 0; k < seconds * 30; k++) {
-      const at = Math.floor(Math.random() * n), len = Math.floor(sr * (0.02 + Math.random() * 0.06)), amp = 0.3 + Math.random() * 0.7;
-      for (let i = 0; i < len; i++) { const j = (at + i) % n; env[j] += amp * Math.exp(-4 * i / len); }
+    const d = buf.getChannelData(ch), env = new Float32Array(n);
+    const ph = ch * 1.7;                                   // 左右兩邊的樹枝擺動不完全一樣
+    // 樹枝擺動：幾個慢慢的波疊在一起（頻率都是 1/seconds 的整數倍，循環播放時接得起來）
+    const sway = (t) => {
+      const v = 0.5 + 0.3 * Math.sin(2 * Math.PI * (4 / seconds) * t + ph) + 0.15 * Math.sin(2 * Math.PI * (2 / seconds) * t + 2 * ph) + 0.1 * Math.sin(2 * Math.PI * (7 / seconds) * t + 1);
+      return Math.max(0, Math.min(1, v));
+    };
+    for (let i = 0; i < n; i++) { const w = sway(i / sr); env[i] = 0.04 + 0.35 * w * w; }
+    // 葉子「唰」一下：擺得越大，越多片葉子同時響
+    let t = 0;
+    while (t < seconds) {
+      const w = sway(t);
+      t += (0.01 + Math.random() * 0.05) / Math.max(0.15, w * w);
+      if (Math.random() > w * w) continue;
+      const at = Math.floor(t * sr), len = Math.floor(sr * (0.06 + Math.random() * 0.16)), amp = 0.15 + Math.random() * 0.35;
+      for (let k = 0; k < len; k++) {
+        const x = k / len, shape = x < 0.25 ? x / 0.25 : Math.exp(-3.5 * (x - 0.25));   // 慢慢起來，再慢慢消失
+        env[(at + k) % n] += amp * shape;
+      }
     }
-    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.min(1.2, env[i]);
+    let lp = 0;
+    for (let i = 0; i < n; i++) { lp += 0.45 * ((Math.random() * 2 - 1) - lp); d[i] = lp * 1.8 * Math.min(1.3, env[i]); }   // 雜訊先稍微磨圓，比較柔
   }
   return buf;
 }
@@ -1794,14 +1812,14 @@ function startAmbient(ctx, graph) {
   if (windPan) windGain.connect(windPan).connect(graph.master); else windGain.connect(graph.master);
   wind.start();
 
-  // 樹葉：很多片葉子各自「沙」一下 → 一段一段很短的小爆音疊在一起，只留高頻 → 沙沙聲
+  // 樹葉：樹枝擺動時很多片葉子一起「唰」→ 一波一波的沙沙聲（見 rustleBuffer）
   const leaf = ctx.createBufferSource();
-  leaf.buffer = rustleBuffer(ctx, 5);
+  leaf.buffer = rustleBuffer(ctx, 8);
   leaf.loop = true;
   const leafLow = ctx.createBiquadFilter();
-  leafLow.type = 'highpass'; leafLow.frequency.value = 1500;
+  leafLow.type = 'highpass'; leafLow.frequency.value = 900;
   const leafTop = ctx.createBiquadFilter();
-  leafTop.type = 'lowpass'; leafTop.frequency.value = 7500;
+  leafTop.type = 'lowpass'; leafTop.frequency.value = 4800;      // 第一版留到 7500，太尖、像雨
   const leafGain = ctx.createGain();
   leafGain.gain.value = 0;
   leaf.connect(leafLow).connect(leafTop).connect(leafGain);
@@ -1836,39 +1854,46 @@ function placeAt(ctx, node, pos, ref) {
   return node.connect(pan);
 }
 
-// 嘎吱：很低的鋸齒波（每一下都是一個小「喀」，連在一起就是摩擦聲）→ 兩個共鳴的頻率（像鐵皮在震）→ 音高忽高忽低
+// 嘎吱：真正的嘎吱是「卡住 → 滑一下 → 又卡住」，每滑一下就是金屬被敲到的一個小「喀」，很多個連在一起。
+// 第一版用很低的鋸齒波（每一下間隔完全一樣）→ 使用者覺得怪，像電子嗡嗡聲。
+// 改成：一下一下的小「喀」（金屬的幾個共鳴音，很快消失），間隔不規則，先慢 → 中間變快 → 最後又變慢，每一下大小不一
+function creakBuffer(ctx, len) {
+  const sr = ctx.sampleRate, n = Math.floor(sr * len);
+  const buf = ctx.createBuffer(1, n, sr), d = buf.getChannelData(0);
+  const base = 380 + Math.random() * 260;                         // 這塊鐵皮的「音色」，每次不太一樣
+  const modes = [[base, 1, 0.011], [base * 2.63, 0.55, 0.007], [base * 4.9, 0.3, 0.004]];   // [頻率, 大小, 消失時間]
+  const r0 = 10 + Math.random() * 10, r1 = 45 + Math.random() * 40; // 一秒「喀」幾下：開頭／中間最快
+  let t = 0.01;
+  while (t < len - 0.03) {
+    const x = t / len, bell = Math.pow(Math.sin(Math.PI * x), 0.7);
+    const amp = Math.pow(Math.sin(Math.PI * x), 0.5) * (0.45 + 0.55 * Math.random());
+    const at = Math.floor(t * sr);
+    for (const [f, a, dec] of modes) {
+      const ph = Math.random() * 6.28, m = Math.floor(dec * 6 * sr);
+      for (let k = 0; k < m && at + k < n; k++) d[at + k] += amp * a * Math.exp(-k / (dec * sr)) * Math.sin(2 * Math.PI * f * k / sr + ph);
+    }
+    t += (1 / (r0 + (r1 - r0) * bell)) * (0.7 + 0.6 * Math.random());   // 間隔不規則
+  }
+  return buf;
+}
+
 function playCreak(pos, gust) {
   sound.stats.creaks++;
   if (!sound.on || SND.creak <= 0) return;
-  const ctx = sound.ctx, t0 = ctx.currentTime + 0.02;
+  const ctx = sound.ctx;
   const parts = Math.random() < 0.5 ? 1 : 2;             // 有時候「嘎——」一聲，有時候「嘎、吱」兩聲
-  let t = t0;
+  let t = ctx.currentTime + 0.02;
   for (let k = 0; k < parts; k++) {
-    const len = 0.5 + Math.random() * 0.9;
-    const o = ctx.createOscillator();
-    o.type = 'sawtooth';
-    const f = 38 + Math.random() * 30;
-    o.frequency.setValueAtTime(f, t);
-    o.frequency.linearRampToValueAtTime(f * (1.6 + Math.random()), t + len * 0.45);
-    o.frequency.linearRampToValueAtTime(f * (0.8 + Math.random() * 0.5), t + len);
-    const out = ctx.createGain();
-    for (const [fc, q] of [[650 + Math.random() * 400, 7], [1700 + Math.random() * 700, 9]]) {
-      const bp = ctx.createBiquadFilter();
-      bp.type = 'bandpass'; bp.frequency.value = fc; bp.Q.value = q;
-      o.connect(bp).connect(out);
-    }
+    const len = 0.5 + Math.random() * 0.8;
+    const src = ctx.createBufferSource();
+    src.buffer = creakBuffer(ctx, len);
     const env = ctx.createGain();
-    const vol = SND.creak * (0.6 + 0.4 * gust) * 1.4;
-    env.gain.setValueAtTime(0, t);
-    env.gain.linearRampToValueAtTime(vol, t + 0.08);
-    env.gain.setValueAtTime(vol, t + len * 0.7);
-    env.gain.linearRampToValueAtTime(0, t + len);
-    const placed = placeAt(ctx, out.connect(env), pos, 6);
+    env.gain.value = SND.creak * (0.6 + 0.4 * gust) * 0.8;
+    const placed = placeAt(ctx, src.connect(env), pos, 6);
     placed.connect(sound.master);
     placed.connect(sound.echoSend);
-    o.start(t);
-    o.stop(t + len + 0.05);
-    t += len + 0.15 + Math.random() * 0.3;
+    src.start(t);
+    t += len + 0.2 + Math.random() * 0.4;
   }
 }
 
