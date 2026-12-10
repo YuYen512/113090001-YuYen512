@@ -183,7 +183,9 @@ const CONFIG = {
     hearDistance: 4,           // 在這個距離內聽到的是正常音量，越遠越小聲
     caveEcho: 0.55,            // 在地底時的回音有多大（地面上只有一點點）
     // 環境音（使用者選的三種：風聲、廢墟的嘎吱聲、地底滴水聲）。音量都是 0～1，0 = 不要
-    wind: 0.5,                 // 風聲：吹過廢墟的低低風聲，會一陣一陣起伏
+    wind: 0.25,                // 風聲大小（原本 0.5 一直吹，使用者覺得太大、太頻繁 → 調小，改成偶爾吹一陣）
+    windEvery: [25, 50],       // 隔幾秒吹一陣風（從上一陣結束算起）
+    windLen: [5, 9],           // 一陣風吹幾秒：慢慢變大、再慢慢停掉
     windHigh: 2.0,             // 飛到最高時，風聲是地面附近的幾倍大
     windTone: 360,             // 風的音色（Hz）：越小越低沉，越大越像「咻」
     creak: 0.35,               // 廢墟嘎吱聲：生鏽鐵皮、招牌、汽車被風吹動
@@ -1857,15 +1859,22 @@ function playDrip(pos) {
 }
 
 // 每一格都會呼叫：決定風多大、什麼時候嘎吱、什麼時候滴水。聲音關著的時候也照樣算（只是不出聲），方便檢查
-const amb = { clock: 0, nextCreak: 8, nextDrip: 1 };
+const amb = { clock: 0, nextCreak: 8, nextDrip: 1, gustAt: 10, gustLen: 7, gustPower: 1 };
 function updateAmbient(dt) {
   amb.clock += dt;
   const c = amb.clock;
   const under = !!(POOL && inChamber(flight.pos));
-  // 陣風：幾個很慢的波疊在一起，忽大忽小、不會規律重複
-  const gust = clamp01(0.5 + 0.28 * Math.sin(c * 0.13) + 0.17 * Math.sin(c * 0.37 + 1.3) + 0.12 * Math.sin(c * 0.91 + 4.1));
+  // 陣風：平常沒有風；時間到了吹一陣（慢慢變大 → 慢慢停），吹完再等一段時間
+  if (c >= amb.gustAt + amb.gustLen) {
+    amb.gustLen = lerp(SND.windLen[0], SND.windLen[1], Math.random());
+    amb.gustAt = c + lerp(SND.windEvery[0], SND.windEvery[1], Math.random());
+    amb.gustPower = 0.75 + 0.25 * Math.random();
+  }
+  const u = (c - amb.gustAt) / amb.gustLen;                // 這一陣風吹到哪裡了（0 開始 → 1 結束）
+  const shape = u > 0 && u < 1 ? Math.pow(Math.sin(Math.PI * u), 1.5) * (0.85 + 0.15 * Math.sin(c * 2.3)) : 0;
+  const gust = shape * amb.gustPower;
   const height = clamp01((flight.pos[1] - groundHeightAt(flight.pos[0], flight.pos[2])) / 20);
-  const wind = under ? 0 : SND.wind * (0.35 + 0.65 * gust) * lerp(1, SND.windHigh, height);
+  const wind = under ? 0 : SND.wind * gust * lerp(1, SND.windHigh, height);
   sound.stats.wind = wind;
   // 嘎吱：只在地面上；風越大越快來下一聲
   if (!under && c >= amb.nextCreak) {
@@ -1885,7 +1894,7 @@ function updateAmbient(dt) {
   if (!sound.on || !sound.amb) return;
   const now = sound.ctx.currentTime, A = sound.amb;
   A.windGain.gain.setTargetAtTime(wind * 0.6, now, under ? 0.4 : 0.8);
-  A.windTone.frequency.setTargetAtTime(SND.windTone * (0.75 + 0.6 * gust), now, 0.8);
+  A.windTone.frequency.setTargetAtTime(SND.windTone * (0.8 + 0.5 * gust), now, 0.8);
   if (A.windPan) A.windPan.pan.setTargetAtTime(0.45 * Math.sin(c * 0.05), now, 1);
   A.waterGain.gain.setTargetAtTime(under ? SND.water * (0.7 + 0.3 * Math.sin(c * 0.6)) * 0.5 : 0, now, 0.6);
 }

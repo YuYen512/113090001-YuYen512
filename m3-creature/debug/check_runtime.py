@@ -394,20 +394,21 @@ CHECKS = [
     return { ok: p1 > 3 && h1 === 0 && (SND.flapVolume === 0 || (f1 >= 18 && f1 <= 30)) && p2 > 0 && p2 === h2 && sound.stats.calls === 0 && info.叫一聲後幼體回應 === '3 / 3', info };
   }"""),
 
-  ("D21", "環境音：地面上有風聲（飛越高越大）和偶爾的廢墟嘎吱聲、沒有滴水；地底有滴水聲、沒有風和嘎吱；打開聲音也不會出錯", """async () => {
+  ("D21", "環境音：地面上偶爾吹一陣風（不是一直吹；飛越高越大）和偶爾的廢墟嘎吱聲、沒有滴水；地底有滴水聲、沒有風和嘎吱；打開聲音也不會出錯", """async () => {
     const info = {};
     __t.reset();
     const stay = (pos, sec) => {
-      flight.pos = pos.slice(); sound.stats.creaks = 0; sound.stats.drips = 0; let w = 0;
-      for (let i = 0; i < sec * 60; i++) { updateAmbient(1 / 60); w += sound.stats.wind; }
-      return { creaks: sound.stats.creaks, drips: sound.stats.drips, wind: w / (sec * 60) };
+      flight.pos = pos.slice(); sound.stats.creaks = 0; sound.stats.drips = 0; let w = 0, on = 0;
+      amb.gustAt = amb.clock + 2; amb.gustLen = 7; amb.gustPower = 1;          // 讓這段一開始就有一陣風，才比得出大小
+      for (let i = 0; i < sec * 60; i++) { updateAmbient(1 / 60); w = Math.max(w, sound.stats.wind); if (sound.stats.wind > 0.005) on++; }
+      return { creaks: sound.stats.creaks, drips: sound.stats.drips, wind: w, windy: on / (sec * 60) };
     };
     const g = groundHeightAt(0, 0);
-    const low = stay([0, g + 1, 0], 90), high = stay([0, g + 20, 0], 30);
+    const low = stay([0, g + 1, 0], 90), high = stay([0, g + 20, 0], 12);
     const cx = (POOL.pool[0] + POOL.pool[1]) / 2, cz = (POOL.pool[2] + POOL.pool[3]) / 2;
     const cave = stay([cx, POOL.water_y + 1.5, cz], 30);
-    info.地面90秒 = `風 ${low.wind.toFixed(2)}、嘎吱 ${low.creaks} 次、滴水 ${low.drips} 次`;
-    info.高空30秒 = `風 ${high.wind.toFixed(2)}`;
+    info.地面90秒 = `最大的風 ${low.wind.toFixed(2)}、有風的時間 ${(low.windy * 100).toFixed(0)}%、嘎吱 ${low.creaks} 次、滴水 ${low.drips} 次`;
+    info.高空 = `最大的風 ${high.wind.toFixed(2)}`;
     info.地底30秒 = `風 ${cave.wind.toFixed(2)}、嘎吱 ${cave.creaks} 次、滴水 ${cave.drips} 次`;
     // 真的打開聲音跑一下：建立聲音線路、嘎吱、滴水都不能出錯
     let err = '';
@@ -416,7 +417,7 @@ CHECKS = [
     catch (e) { err = String(e); }
     info.打開聲音 = err || '沒有錯誤';
     __t.reset(); flight.pos = [0, 0, 0];
-    return { ok: low.wind > 0 && high.wind > low.wind * 1.4 && low.creaks >= 2 && low.drips === 0
+    return { ok: low.wind > 0 && low.windy < 0.4 && high.wind > low.wind * 1.4 && low.creaks >= 2 && low.drips === 0
                  && cave.wind === 0 && cave.creaks === 0 && cave.drips >= 10 && !err, info };
   }"""),
 
