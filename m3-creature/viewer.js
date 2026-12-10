@@ -188,6 +188,7 @@ const CONFIG = {
     windLen: [5, 9],           // 一陣風吹幾秒：慢慢變大、再慢慢停掉
     windHigh: 2.0,             // 飛到最高時，風聲是地面附近的幾倍大
     windTone: 360,             // 風的音色（Hz）：越小越低沉，越大越像「咻」
+    leaves: 0.35,              // 樹葉的沙沙聲：跟著風一起，有風才響；聲音從最近的那棵大樹傳來（越近越大聲）
     creak: 0.35,               // 廢墟嘎吱聲：生鏽鐵皮、招牌、汽車被風吹動
     creakEvery: [12, 30],      // 隔幾秒嘎吱一次（風大的時候比較快）
     drip: 0.2,                 // 地底滴水聲：水滴落進冷卻池
@@ -1569,7 +1570,7 @@ function fillEggs(corePos) {
 // ---------------------------------------------------------------------
 const SND = CONFIG.sound;
 const sound = { ctx: null, on: false, master: null, echo: null, echoSend: null, noise: null, nextCall: 0, amb: null,
-                stats: { hums: 0, calls: 0, replies: 0, flaps: 0, creaks: 0, drips: 0, wind: 0 } };
+                stats: { hums: 0, calls: 0, replies: 0, flaps: 0, creaks: 0, drips: 0, wind: 0, leaves: 0 } };
 
 // 洞穴回音：用一段慢慢變小的雜訊當作「房間的回音樣本」
 function makeEcho(ctx, seconds) {
@@ -1764,7 +1765,22 @@ function loopNoise(ctx, seconds, brown) {
   return src;
 }
 
-// 打開聲音時，把一直在播的兩條「環境聲線」接好：風、地底水波。音量先是 0，由 updateAmbient 每一格慢慢調
+// 樹葉沙沙聲的樣本：底下一點點雜訊，再隨機撒很多很短的「沙」（每秒約 30 下，每下 0.02～0.08 秒，大小不一）
+function rustleBuffer(ctx, seconds) {
+  const sr = ctx.sampleRate, n = Math.floor(sr * seconds);
+  const buf = ctx.createBuffer(2, n, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch), env = new Float32Array(n).fill(0.12);
+    for (let k = 0; k < seconds * 30; k++) {
+      const at = Math.floor(Math.random() * n), len = Math.floor(sr * (0.02 + Math.random() * 0.06)), amp = 0.3 + Math.random() * 0.7;
+      for (let i = 0; i < len; i++) { const j = (at + i) % n; env[j] += amp * Math.exp(-4 * i / len); }
+    }
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.min(1.2, env[i]);
+  }
+  return buf;
+}
+
+// 打開聲音時，把一直在播的幾條「環境聲線」接好：風、地底水波。音量先是 0，由 updateAmbient 每一格慢慢調
 function startAmbient(ctx, graph) {
   const wind = loopNoise(ctx, 6, true);
   const windTone = ctx.createBiquadFilter();             // 只留下一段頻率 → 聽起來像風，不像雜訊
@@ -1778,6 +1794,26 @@ function startAmbient(ctx, graph) {
   if (windPan) windGain.connect(windPan).connect(graph.master); else windGain.connect(graph.master);
   wind.start();
 
+  // 樹葉：很多片葉子各自「沙」一下 → 一段一段很短的小爆音疊在一起，只留高頻 → 沙沙聲
+  const leaf = ctx.createBufferSource();
+  leaf.buffer = rustleBuffer(ctx, 5);
+  leaf.loop = true;
+  const leafLow = ctx.createBiquadFilter();
+  leafLow.type = 'highpass'; leafLow.frequency.value = 1500;
+  const leafTop = ctx.createBiquadFilter();
+  leafTop.type = 'lowpass'; leafTop.frequency.value = 7500;
+  const leafGain = ctx.createGain();
+  leafGain.gain.value = 0;
+  leaf.connect(leafLow).connect(leafTop).connect(leafGain);
+  let leafOut = leafGain, leafPan = null;
+  if (ctx.createPanner) {                                 // 放在最近那棵大樹的樹冠上
+    leafPan = ctx.createPanner();
+    leafPan.panningModel = 'HRTF'; leafPan.distanceModel = 'inverse'; leafPan.refDistance = 12;
+    leafOut = leafGain.connect(leafPan);
+  }
+  leafOut.connect(graph.master);
+  leaf.start();
+
   const water = loopNoise(ctx, 5, false);
   const waterTone = ctx.createBiquadFilter();            // 很悶的低頻 → 遠遠的水波聲
   waterTone.type = 'lowpass';
@@ -1787,7 +1823,7 @@ function startAmbient(ctx, graph) {
   water.connect(waterTone).connect(waterGain).connect(graph.master);
   waterGain.connect(graph.echoSend);
   water.start();
-  return { windTone, windGain, windPan, waterGain };
+  return { windTone, windGain, windPan, waterGain, leafGain, leafPan };
 }
 
 // 放到 3D 位置上（和叫聲一樣：越近越大聲、聽得出左右）
@@ -1876,6 +1912,11 @@ function updateAmbient(dt) {
   const height = clamp01((flight.pos[1] - groundHeightAt(flight.pos[0], flight.pos[2])) / 20);
   const wind = under ? 0 : SND.wind * gust * lerp(1, SND.windHigh, height);
   sound.stats.wind = wind;
+  // 樹葉：有風才響（和風一起變大變小），地底沒有
+  const leaves = under ? 0 : SND.leaves * gust;
+  sound.stats.leaves = leaves;
+  let tree = null, td = Infinity;
+  for (const m of LANDMARKS) if (m.kind === 0) { const d = Math.hypot(m.look[0] - flight.pos[0], m.look[2] - flight.pos[2]); if (d < td) { td = d; tree = m.look; } }
   // 嘎吱：只在地面上；風越大越快來下一聲
   if (!under && c >= amb.nextCreak) {
     const near = LANDMARKS.filter((m) => m.kind >= 1 && m.kind <= 3 && Math.hypot(m.at[0] - flight.pos[0], m.at[2] - flight.pos[2]) < 45);
@@ -1896,6 +1937,11 @@ function updateAmbient(dt) {
   A.windGain.gain.setTargetAtTime(wind * 0.6, now, under ? 0.4 : 0.8);
   A.windTone.frequency.setTargetAtTime(SND.windTone * (0.8 + 0.5 * gust), now, 0.8);
   if (A.windPan) A.windPan.pan.setTargetAtTime(0.45 * Math.sin(c * 0.05), now, 1);
+  A.leafGain.gain.setTargetAtTime(leaves, now, 0.5);
+  if (A.leafPan && tree) {
+    if (A.leafPan.positionX) { A.leafPan.positionX.value = tree[0]; A.leafPan.positionY.value = tree[1]; A.leafPan.positionZ.value = tree[2]; }
+    else A.leafPan.setPosition(...tree);
+  }
   A.waterGain.gain.setTargetAtTime(under ? SND.water * (0.7 + 0.3 * Math.sin(c * 0.6)) * 0.5 : 0, now, 0.6);
 }
 
