@@ -1854,26 +1854,38 @@ function placeAt(ctx, node, pos, ref) {
   return node.connect(pan);
 }
 
-// 嘎吱：真正的嘎吱是「卡住 → 滑一下 → 又卡住」，每滑一下就是金屬被敲到的一個小「喀」，很多個連在一起。
-// 第一版用很低的鋸齒波（每一下間隔完全一樣）→ 使用者覺得怪，像電子嗡嗡聲。
-// 改成：一下一下的小「喀」（金屬的幾個共鳴音，很快消失），間隔不規則，先慢 → 中間變快 → 最後又變慢，每一下大小不一
+// 嘎吱：像老舊的門被風慢慢推開的「咿——」。原理是「卡住 → 滑一下 → 又卡住」，每滑一下就是一個小「喀」。
+//  第 1 版：很低的鋸齒波，間隔完全一樣 → 使用者覺得怪，像電子嗡嗡聲
+//  第 2 版：每秒 10～85 下的小喀＋低低的共鳴 → 使用者說像蟾蜍（青蛙的叫聲剛好就是這個速度）
+//  第 3 版（現在）：開頭幾下慢慢的「喀、喀」→ 很快加速到每秒一兩百下以上，喀連成一條有音高的「咿——」，音高跟著門的移動飄上飄下 → 最後慢下來停住；
+//                 共鳴音比較高（木頭、門板的聲音），不再是低低的「咯」
 function creakBuffer(ctx, len) {
   const sr = ctx.sampleRate, n = Math.floor(sr * len);
   const buf = ctx.createBuffer(1, n, sr), d = buf.getChannelData(0);
-  const base = 380 + Math.random() * 260;                         // 這塊鐵皮的「音色」，每次不太一樣
-  const modes = [[base, 1, 0.011], [base * 2.63, 0.55, 0.007], [base * 4.9, 0.3, 0.004]];   // [頻率, 大小, 消失時間]
-  const r0 = 10 + Math.random() * 10, r1 = 45 + Math.random() * 40; // 一秒「喀」幾下：開頭／中間最快
+  const base = 900 + Math.random() * 500;                         // 這扇門的音色，每次不太一樣
+  const modes = [[base, 1, 0.004], [base * 2.1, 0.6, 0.003], [base * 3.4, 0.3, 0.002]];   // [頻率, 大小, 消失時間]
+  const top = 160 + Math.random() * 160;                          // 「咿——」的音高（每秒幾下喀）
+  const ph = Math.random() * 6.28;
+  const rate = (x) => {
+    const glide = 1 + 0.22 * Math.sin(2 * Math.PI * 0.9 * x + ph) + 0.08 * Math.sin(2 * Math.PI * 4.5 * x);   // 門移動時音高飄動
+    if (x < 0.12) return 18 * Math.pow(top / 18, x / 0.12);       // 開頭：喀、喀 → 很快變快
+    if (x > 0.85) return Math.max(25, top * glide * Math.pow(0.12, (x - 0.85) / 0.15));   // 結尾：慢下來停住
+    return top * glide;
+  };
   let t = 0.01;
-  while (t < len - 0.03) {
-    const x = t / len, bell = Math.pow(Math.sin(Math.PI * x), 0.7);
-    const amp = Math.pow(Math.sin(Math.PI * x), 0.5) * (0.45 + 0.55 * Math.random());
+  while (t < len - 0.02) {
+    const x = t / len;
+    const amp = Math.min(1, x / 0.08) * Math.min(1, (1 - x) / 0.15) * (0.75 + 0.25 * Math.random());
     const at = Math.floor(t * sr);
     for (const [f, a, dec] of modes) {
-      const ph = Math.random() * 6.28, m = Math.floor(dec * 6 * sr);
-      for (let k = 0; k < m && at + k < n; k++) d[at + k] += amp * a * Math.exp(-k / (dec * sr)) * Math.sin(2 * Math.PI * f * k / sr + ph);
+      const m = Math.floor(dec * 5 * sr);
+      for (let k = 0; k < m && at + k < n; k++) d[at + k] += amp * a * Math.exp(-k / (dec * sr)) * Math.sin(2 * Math.PI * f * k / sr);
     }
-    t += (1 / (r0 + (r1 - r0) * bell)) * (0.7 + 0.6 * Math.random());   // 間隔不規則
+    t += (1 / rate(x)) * (0.94 + 0.12 * Math.random());          // 一點點不規則，聽起來才不像機器
   }
+  let peak = 0;
+  for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(d[i]));
+  for (let i = 0; i < n; i++) d[i] *= 0.6 / Math.max(peak, 1e-6);  // 喀變密之後會疊得很大聲，統一音量
   return buf;
 }
 
@@ -1881,14 +1893,14 @@ function playCreak(pos, gust) {
   sound.stats.creaks++;
   if (!sound.on || SND.creak <= 0) return;
   const ctx = sound.ctx;
-  const parts = Math.random() < 0.5 ? 1 : 2;             // 有時候「嘎——」一聲，有時候「嘎、吱」兩聲
+  const parts = Math.random() < 0.7 ? 1 : 2;             // 大多是「咿——」一聲，有時候門被推回來，再「咿」一次
   let t = ctx.currentTime + 0.02;
   for (let k = 0; k < parts; k++) {
-    const len = 0.5 + Math.random() * 0.8;
+    const len = 0.9 + Math.random() * 0.9;
     const src = ctx.createBufferSource();
     src.buffer = creakBuffer(ctx, len);
     const env = ctx.createGain();
-    env.gain.value = SND.creak * (0.6 + 0.4 * gust) * 0.8;
+    env.gain.value = SND.creak * (0.6 + 0.4 * gust) * 1.2;
     const placed = placeAt(ctx, src.connect(env), pos, 6);
     placed.connect(sound.master);
     placed.connect(sound.echoSend);
