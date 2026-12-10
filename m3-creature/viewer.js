@@ -1765,35 +1765,35 @@ function loopNoise(ctx, seconds, brown) {
   return src;
 }
 
-// 樹葉沙沙聲的樣本。第一版是「很多很短的沙，平均撒在時間上」→ 使用者說聽起來像下雨（雨滴就是這樣：密度固定、又短又尖）。
-// 改成樹葉的樣子：樹枝被風吹得來回擺動（一兩秒一波），擺到最大時很多片葉子一起「唰——」，擺回來時幾乎沒聲音；
-// 每一下比較長、比較柔（慢慢起來再消失），不是尖尖的「滴」
+// 樹葉沙沙聲的樣本。
+//  第 1 版：很多很短的「沙」平均撒在時間上 → 使用者說像下雨（雨滴就是這樣：密度固定、又短又尖）
+//  第 2 版：跟著樹枝擺動，擺到最大時很多片葉子一起響 → 還是一顆一顆分得出來，使用者說「劈哩啪啦」、有點散
+//  第 3 版（現在）：不要一顆一顆的聲音，改成連續、柔柔的「唰——」：一片沙聲跟著樹枝擺動平順地變大變小，
+//                 裡面只有一點點很細的抖動（每秒十幾次、平滑地變化，耳朵聽不出一顆一顆）
 function rustleBuffer(ctx, seconds) {
   const sr = ctx.sampleRate, n = Math.floor(sr * seconds);
   const buf = ctx.createBuffer(2, n, sr);
   for (let ch = 0; ch < 2; ch++) {
-    const d = buf.getChannelData(ch), env = new Float32Array(n);
+    const d = buf.getChannelData(ch);
     const ph = ch * 1.7;                                   // 左右兩邊的樹枝擺動不完全一樣
     // 樹枝擺動：幾個慢慢的波疊在一起（頻率都是 1/seconds 的整數倍，循環播放時接得起來）
     const sway = (t) => {
       const v = 0.5 + 0.3 * Math.sin(2 * Math.PI * (4 / seconds) * t + ph) + 0.15 * Math.sin(2 * Math.PI * (2 / seconds) * t + 2 * ph) + 0.1 * Math.sin(2 * Math.PI * (7 / seconds) * t + 1);
       return Math.max(0, Math.min(1, v));
     };
-    for (let i = 0; i < n; i++) { const w = sway(i / sr); env[i] = 0.04 + 0.35 * w * w; }
-    // 葉子「唰」一下：擺得越大，越多片葉子同時響
-    let t = 0;
-    while (t < seconds) {
-      const w = sway(t);
-      t += (0.01 + Math.random() * 0.05) / Math.max(0.15, w * w);
-      if (Math.random() > w * w) continue;
-      const at = Math.floor(t * sr), len = Math.floor(sr * (0.06 + Math.random() * 0.16)), amp = 0.15 + Math.random() * 0.35;
-      for (let k = 0; k < len; k++) {
-        const x = k / len, shape = x < 0.25 ? x / 0.25 : Math.exp(-3.5 * (x - 0.25));   // 慢慢起來，再慢慢消失
-        env[(at + k) % n] += amp * shape;
-      }
-    }
+    // 細細的抖動：每秒 14 個隨機值，中間平滑地接起來（頭尾接成同一個值，循環時才不會跳一下）
+    const K = Math.round(seconds * 14), pts = Array.from({ length: K }, () => Math.random());
+    const flutter = (t) => {
+      const x = (t / seconds) * K, k = Math.floor(x) % K, f = x - Math.floor(x), s = f * f * (3 - 2 * f);
+      return pts[k] * (1 - s) + pts[(k + 1) % K] * s;
+    };
     let lp = 0;
-    for (let i = 0; i < n; i++) { lp += 0.45 * ((Math.random() * 2 - 1) - lp); d[i] = lp * 1.8 * Math.min(1.3, env[i]); }   // 雜訊先稍微磨圓，比較柔
+    for (let i = 0; i < n; i++) {
+      const t = i / sr, w = sway(t);
+      const env = 0.08 + 0.9 * w * w * (0.8 + 0.4 * flutter(t));
+      lp += 0.5 * ((Math.random() * 2 - 1) - lp);          // 雜訊稍微磨圓，比較柔
+      d[i] = lp * env * 1.6;
+    }
   }
   return buf;
 }
@@ -1819,7 +1819,7 @@ function startAmbient(ctx, graph) {
   const leafLow = ctx.createBiquadFilter();
   leafLow.type = 'highpass'; leafLow.frequency.value = 900;
   const leafTop = ctx.createBiquadFilter();
-  leafTop.type = 'lowpass'; leafTop.frequency.value = 4800;      // 第一版留到 7500，太尖、像雨
+  leafTop.type = 'lowpass'; leafTop.frequency.value = 4200;      // 第一版留到 7500，太尖、像雨
   const leafGain = ctx.createGain();
   leafGain.gain.value = 0;
   leaf.connect(leafLow).connect(leafTop).connect(leafGain);
