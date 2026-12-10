@@ -394,7 +394,7 @@ CHECKS = [
     return { ok: p1 > 3 && h1 === 0 && (SND.flapVolume === 0 || (f1 >= 18 && f1 <= 30)) && p2 > 0 && p2 === h2 && sound.stats.calls === 0 && info.叫一聲後幼體回應 === '3 / 3', info };
   }"""),
 
-  ("D21", "環境音：地面上偶爾吹一陣風（不是一直吹；飛越高越大）、樹葉沙沙聲跟著風（沒風就不響）、偶爾的廢墟嘎吱聲、沒有滴水；地底有滴水聲、沒有風和嘎吱；打開聲音也不會出錯", """async () => {
+  ("D21", "環境音：地面上偶爾吹一陣風（不是一直吹；飛越高越大）、樹葉沙沙聲跟著風（沒風就不響）、偶爾的廢墟嘎吱聲（目前關掉）、沒有滴水；地底有滴水聲、沒有風和嘎吱；打開聲音也不會出錯", """async () => {
     const info = {};
     __t.reset();
     const stay = (pos, sec) => {
@@ -407,7 +407,7 @@ CHECKS = [
     const low = stay([0, g + 1, 0], 90), high = stay([0, g + 20, 0], 12);
     const cx = (POOL.pool[0] + POOL.pool[1]) / 2, cz = (POOL.pool[2] + POOL.pool[3]) / 2;
     const cave = stay([cx, POOL.water_y + 1.5, cz], 30);
-    info.地面90秒 = `最大的風 ${low.wind.toFixed(2)}、有風的時間 ${(low.windy * 100).toFixed(0)}%、最大的樹葉聲 ${low.leaves.toFixed(2)}、沒風卻有樹葉聲 ${low.leavesWithoutWind} 格、嘎吱 ${low.creaks} 次、滴水 ${low.drips} 次`;
+    info.地面90秒 = `最大的風 ${low.wind.toFixed(2)}、有風的時間 ${(low.windy * 100).toFixed(0)}%、最大的樹葉聲 ${low.leaves.toFixed(2)}、沒風卻有樹葉聲 ${low.leavesWithoutWind} 格、嘎吱 ${SND.creak === 0 ? '關掉' : low.creaks + ' 次'}、滴水 ${low.drips} 次`;
     info.高空 = `最大的風 ${high.wind.toFixed(2)}`;
     info.地底30秒 = `風 ${cave.wind.toFixed(2)}、樹葉 ${cave.leaves.toFixed(2)}、嘎吱 ${cave.creaks} 次、滴水 ${cave.drips} 次`;
     // 真的打開聲音跑一下：建立聲音線路、嘎吱、滴水都不能出錯
