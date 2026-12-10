@@ -182,6 +182,15 @@ const CONFIG = {
     youngDelay: [2.4, 3.6],    // 幼體聽到叫聲後，隔幾秒回應（從成體開始叫算起；成體叫聲約 1.7 秒，原本 0.6～1.4 秒會疊在一起，改成叫完再停一下才回）
     hearDistance: 4,           // 在這個距離內聽到的是正常音量，越遠越小聲
     caveEcho: 0.55,            // 在地底時的回音有多大（地面上只有一點點）
+    // 環境音（使用者選的三種：風聲、廢墟的嘎吱聲、地底滴水聲）。音量都是 0～1，0 = 不要
+    wind: 0.5,                 // 風聲：吹過廢墟的低低風聲，會一陣一陣起伏
+    windHigh: 2.0,             // 飛到最高時，風聲是地面附近的幾倍大
+    windTone: 360,             // 風的音色（Hz）：越小越低沉，越大越像「咻」
+    creak: 0.35,               // 廢墟嘎吱聲：生鏽鐵皮、招牌、汽車被風吹動
+    creakEvery: [12, 30],      // 隔幾秒嘎吱一次（風大的時候比較快）
+    drip: 0.2,                 // 地底滴水聲：水滴落進冷卻池
+    dripEvery: [0.6, 2.4],     // 隔幾秒滴一滴
+    water: 0.25,               // 地底很輕的水波聲
   },
 
   // 自己的行為：沒人操作時自己探索、天快亮時自己找地方躲起來
@@ -267,6 +276,7 @@ const norm = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/
 const lerp = (a, b, t) => a + (b - a) * t;
 const deg = (d) => d * Math.PI / 180;
 const smooth = (t) => t * t * (3 - 2 * t);
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
 
 // ---------------------------------------------------------------------
 //  著色器
@@ -1556,7 +1566,8 @@ function fillEggs(corePos) {
 //  （離鏡頭越近越大聲，聽得出從左邊還是右邊來；在地底會有洞穴的回音）
 // ---------------------------------------------------------------------
 const SND = CONFIG.sound;
-const sound = { ctx: null, on: false, master: null, echo: null, echoSend: null, noise: null, nextCall: 0, stats: { hums: 0, calls: 0, replies: 0, flaps: 0 } };
+const sound = { ctx: null, on: false, master: null, echo: null, echoSend: null, noise: null, nextCall: 0, amb: null,
+                stats: { hums: 0, calls: 0, replies: 0, flaps: 0, creaks: 0, drips: 0, wind: 0 } };
 
 // 洞穴回音：用一段慢慢變小的雜訊當作「房間的回音樣本」
 function makeEcho(ctx, seconds) {
@@ -1643,6 +1654,7 @@ function soundOn() {
     sound.ctx = new AC();
     Object.assign(sound, soundGraph(sound.ctx));
     sound.nextCall = sound.ctx.currentTime + 4;
+    sound.amb = startAmbient(sound.ctx, sound);
   }
   sound.ctx.resume();
   sound.on = true;
@@ -1729,6 +1741,155 @@ soundButtons.forEach((b) => b.addEventListener('click', () => {
   showSoundState();
   b.blur();
 }));
+// ---------------------------------------------------------------------
+//  環境音：風聲（一直都在、會起伏）、廢墟的嘎吱聲（偶爾）、地底滴水聲（只在地底）
+// ---------------------------------------------------------------------
+// 一段會循環播放的雜訊。brown = true 時是比較低沉的「轟」（每一點都接著上一點慢慢變，像風；false 是「沙沙」）
+function loopNoise(ctx, seconds, brown) {
+  const buf = ctx.createBuffer(2, Math.floor(ctx.sampleRate * seconds), ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    let last = 0;
+    for (let i = 0; i < d.length; i++) {
+      const w = Math.random() * 2 - 1;
+      last = brown ? (last + 0.02 * w) / 1.02 : w;
+      d[i] = brown ? last * 3.5 : w;
+    }
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.loop = true;
+  return src;
+}
+
+// 打開聲音時，把一直在播的兩條「環境聲線」接好：風、地底水波。音量先是 0，由 updateAmbient 每一格慢慢調
+function startAmbient(ctx, graph) {
+  const wind = loopNoise(ctx, 6, true);
+  const windTone = ctx.createBiquadFilter();             // 只留下一段頻率 → 聽起來像風，不像雜訊
+  windTone.type = 'bandpass';
+  windTone.frequency.value = SND.windTone;
+  windTone.Q.value = 0.7;
+  const windGain = ctx.createGain();
+  windGain.gain.value = 0;
+  const windPan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;   // 風會慢慢從左邊飄到右邊
+  wind.connect(windTone).connect(windGain);
+  if (windPan) windGain.connect(windPan).connect(graph.master); else windGain.connect(graph.master);
+  wind.start();
+
+  const water = loopNoise(ctx, 5, false);
+  const waterTone = ctx.createBiquadFilter();            // 很悶的低頻 → 遠遠的水波聲
+  waterTone.type = 'lowpass';
+  waterTone.frequency.value = 420;
+  const waterGain = ctx.createGain();
+  waterGain.gain.value = 0;
+  water.connect(waterTone).connect(waterGain).connect(graph.master);
+  waterGain.connect(graph.echoSend);
+  water.start();
+  return { windTone, windGain, windPan, waterGain };
+}
+
+// 放到 3D 位置上（和叫聲一樣：越近越大聲、聽得出左右）
+function placeAt(ctx, node, pos, ref) {
+  if (!ctx.createPanner) return node;
+  const pan = ctx.createPanner();
+  pan.panningModel = 'HRTF'; pan.distanceModel = 'inverse'; pan.refDistance = ref;
+  if (pan.positionX) { pan.positionX.value = pos[0]; pan.positionY.value = pos[1]; pan.positionZ.value = pos[2]; }
+  else pan.setPosition(...pos);
+  return node.connect(pan);
+}
+
+// 嘎吱：很低的鋸齒波（每一下都是一個小「喀」，連在一起就是摩擦聲）→ 兩個共鳴的頻率（像鐵皮在震）→ 音高忽高忽低
+function playCreak(pos, gust) {
+  sound.stats.creaks++;
+  if (!sound.on || SND.creak <= 0) return;
+  const ctx = sound.ctx, t0 = ctx.currentTime + 0.02;
+  const parts = Math.random() < 0.5 ? 1 : 2;             // 有時候「嘎——」一聲，有時候「嘎、吱」兩聲
+  let t = t0;
+  for (let k = 0; k < parts; k++) {
+    const len = 0.5 + Math.random() * 0.9;
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    const f = 38 + Math.random() * 30;
+    o.frequency.setValueAtTime(f, t);
+    o.frequency.linearRampToValueAtTime(f * (1.6 + Math.random()), t + len * 0.45);
+    o.frequency.linearRampToValueAtTime(f * (0.8 + Math.random() * 0.5), t + len);
+    const out = ctx.createGain();
+    for (const [fc, q] of [[650 + Math.random() * 400, 7], [1700 + Math.random() * 700, 9]]) {
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass'; bp.frequency.value = fc; bp.Q.value = q;
+      o.connect(bp).connect(out);
+    }
+    const env = ctx.createGain();
+    const vol = SND.creak * (0.6 + 0.4 * gust) * 1.4;
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(vol, t + 0.08);
+    env.gain.setValueAtTime(vol, t + len * 0.7);
+    env.gain.linearRampToValueAtTime(0, t + len);
+    const placed = placeAt(ctx, out.connect(env), pos, 6);
+    placed.connect(sound.master);
+    placed.connect(sound.echoSend);
+    o.start(t);
+    o.stop(t + len + 0.05);
+    t += len + 0.15 + Math.random() * 0.3;
+  }
+}
+
+// 滴水：一個很短的高音，音高「往上滑」（水滴掉進水裡那一聲「咚」其實是小氣泡在響）
+function playDrip(pos) {
+  sound.stats.drips++;
+  if (!sound.on || SND.drip <= 0) return;
+  const ctx = sound.ctx, t = ctx.currentTime + 0.01;
+  const f = 650 + Math.random() * 700;
+  const o = ctx.createOscillator();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(f, t);
+  o.frequency.exponentialRampToValueAtTime(f * (1.8 + Math.random() * 0.8), t + 0.06);
+  const env = ctx.createGain();
+  const vol = SND.drip * (0.5 + 0.5 * Math.random());
+  env.gain.setValueAtTime(0, t);
+  env.gain.linearRampToValueAtTime(vol, t + 0.004);
+  env.gain.setTargetAtTime(0, t + 0.01, 0.035);
+  const placed = placeAt(ctx, o.connect(env), pos, 5);
+  placed.connect(sound.master);
+  placed.connect(sound.echoSend);                         // 地底回音很大，滴答聲會在洞裡迴盪
+  o.start(t);
+  o.stop(t + 0.3);
+}
+
+// 每一格都會呼叫：決定風多大、什麼時候嘎吱、什麼時候滴水。聲音關著的時候也照樣算（只是不出聲），方便檢查
+const amb = { clock: 0, nextCreak: 8, nextDrip: 1 };
+function updateAmbient(dt) {
+  amb.clock += dt;
+  const c = amb.clock;
+  const under = !!(POOL && inChamber(flight.pos));
+  // 陣風：幾個很慢的波疊在一起，忽大忽小、不會規律重複
+  const gust = clamp01(0.5 + 0.28 * Math.sin(c * 0.13) + 0.17 * Math.sin(c * 0.37 + 1.3) + 0.12 * Math.sin(c * 0.91 + 4.1));
+  const height = clamp01((flight.pos[1] - groundHeightAt(flight.pos[0], flight.pos[2])) / 20);
+  const wind = under ? 0 : SND.wind * (0.35 + 0.65 * gust) * lerp(1, SND.windHigh, height);
+  sound.stats.wind = wind;
+  // 嘎吱：只在地面上；風越大越快來下一聲
+  if (!under && c >= amb.nextCreak) {
+    const near = LANDMARKS.filter((m) => m.kind >= 1 && m.kind <= 3 && Math.hypot(m.at[0] - flight.pos[0], m.at[2] - flight.pos[2]) < 45);
+    let pos;
+    if (near.length) { const m = near[Math.floor(Math.random() * near.length)]; pos = [m.look[0], m.look[1] + 1, m.look[2]]; }
+    else { const a = Math.random() * Math.PI * 2; pos = [flight.pos[0] + Math.sin(a) * 15, groundHeightAt(flight.pos[0], flight.pos[2]) + 3, flight.pos[2] + Math.cos(a) * 15]; }
+    playCreak(pos, gust);
+    amb.nextCreak = c + lerp(SND.creakEvery[0], SND.creakEvery[1], Math.random()) * (1.3 - 0.6 * gust);
+  }
+  // 滴水：只在地底
+  if (under && c >= amb.nextDrip) {
+    const x = lerp(POOL.pool[0], POOL.pool[1], Math.random()), z = lerp(POOL.pool[2], POOL.pool[3], Math.random());
+    playDrip([x, POOL.water_y, z]);
+    amb.nextDrip = c + lerp(SND.dripEvery[0], SND.dripEvery[1], Math.random());
+  } else if (!under) amb.nextDrip = c + 0.5;              // 一下去很快就會聽到第一滴
+  if (!sound.on || !sound.amb) return;
+  const now = sound.ctx.currentTime, A = sound.amb;
+  A.windGain.gain.setTargetAtTime(wind * 0.6, now, under ? 0.4 : 0.8);
+  A.windTone.frequency.setTargetAtTime(SND.windTone * (0.75 + 0.6 * gust), now, 0.8);
+  if (A.windPan) A.windPan.pan.setTargetAtTime(0.45 * Math.sin(c * 0.05), now, 1);
+  A.waterGain.gain.setTargetAtTime(under ? SND.water * (0.7 + 0.3 * Math.sin(c * 0.6)) * 0.5 : 0, now, 0.6);
+}
+
 function updateSound(dt, pose, corePos, eye, target) {
   callGlow = Math.max(0, callGlow - dt * 1.5);
   // 核心亮度到頂（剛剛還在變亮、現在開始變暗）→ 響一聲
@@ -1753,6 +1914,7 @@ function updateSound(dt, pose, corePos, eye, target) {
     y.replyGlow = Math.max(0, (y.replyGlow || 0) - dt * 1.5);
     if (y.replyAt && now >= y.replyAt) { y.replyAt = 0; playReply(y, y.pos); }
   }
+  updateAmbient(dt);
   if (!sound.on) return;
   // 聽的人站在鏡頭的位置，面向鏡頭看的方向
   const L = sound.ctx.listener, f = norm(sub(target, eye)), r = norm(cross(f, [0, 1, 0])), u = cross(r, f);
