@@ -191,9 +191,9 @@ const CONFIG = {
     hearDistance: 4,           // 在這個距離內聽到的是正常音量，越遠越小聲
     caveEcho: 0.55,            // 在地底時的回音有多大（地面上只有一點點）
     // 環境音（使用者選的三種：風聲、廢墟的嘎吱聲、地底滴水聲）。音量都是 0～1，0 = 不要
-    wind: 0.15,                // 風聲大小（0.5 一直吹 → 使用者覺得太大、太頻繁 → 0.25 偶爾吹一陣 → 換成參考錄音的亮一點的音色，同樣數字聽起來比較大，再調成 0.15）
-    windEvery: [25, 50],       // 隔幾秒吹一陣風（從上一陣結束算起）
-    windLen: [5, 9],           // 一陣風吹幾秒：慢慢變大、再慢慢停掉
+    wind: 0.1,                 // 風聲大小（0.5 一直吹 → 太大太頻繁 → 0.25 偶爾一陣 → 換亮一點的音色後 0.15 → 使用者：還是有點大聲 → 0.1）
+    windEvery: [30, 60],       // 隔幾秒吹一陣風（從上一陣結束算起；風變長了，間隔也拉長，才不會一直在吹）
+    windLen: [14, 28],         // 一陣風吹幾秒（原本 5～9 秒，使用者：太短、來得突然又停得突然）
     windHigh: 2.0,             // 飛到最高時，風聲是地面附近的幾倍大
     windTone: 2000,            // 風的音色（Hz）：留到多高的頻率。參考錄音「吹きすさぶ」150～2000 Hz 差不多一樣強、再往上越來越弱（第一版只集中在 360 Hz，太悶）
     leaves: 0.28,              // 樹葉的沙沙聲（原本 0.35）：跟著風一起，有風才響；聲音從最近的那棵大樹傳來（越近越大聲）
@@ -2151,7 +2151,8 @@ function updateAmbient(dt) {
     amb.gustPower = 0.75 + 0.25 * Math.random();
   }
   const u = (c - amb.gustAt) / amb.gustLen;                // 這一陣風吹到哪裡了（0 開始 → 1 結束）
-  const shape = u > 0 && u < 1 ? Math.pow(Math.sin(Math.PI * u), 1.5) * (0.85 + 0.15 * Math.sin(c * 2.3)) : 0;
+  // 開頭和結尾都很平緩（慢慢起風、慢慢停），中間忽強忽弱
+  const shape = u > 0 && u < 1 ? (0.5 - 0.5 * Math.cos(2 * Math.PI * u)) * (0.75 + 0.15 * Math.sin(c * 0.7) + 0.1 * Math.sin(c * 1.9)) : 0;
   const gust = shape * amb.gustPower;
   const height = clamp01((flight.pos[1] - groundHeightAt(flight.pos[0], flight.pos[2], flight.pos[1])) / 20);
   const wind = under ? 0 : SND.wind * gust * lerp(1, SND.windHigh, height);

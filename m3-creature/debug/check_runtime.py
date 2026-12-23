@@ -420,7 +420,7 @@ CHECKS = [
     catch (e) { err = String(e); }
     info.打開聲音 = err || '沒有錯誤';
     __t.reset(); flight.pos = [0, 0, 0];
-    return { ok: low.wind > 0 && low.windy < 0.4 && low.leaves > 0 && low.leavesWithoutWind === 0 && cave.leaves === 0 && low.ground > 0 && cave.ground === 0 && low.rumbleMin > 0 && cave.rumble > low.rumble * 1.3 && cave.machine > 0 && low.machine === 0 && high.wind > low.wind * 1.4 && low.creaks >= 2 && low.drips === 0
+    return { ok: low.wind > 0 && low.windy < 0.5 && low.leaves > 0 && low.leavesWithoutWind === 0 && cave.leaves === 0 && low.ground > 0 && cave.ground === 0 && low.rumbleMin > 0 && cave.rumble > low.rumble * 1.3 && cave.machine > 0 && low.machine === 0 && high.wind > low.wind * 1.4 && low.creaks >= 2 && low.drips === 0
                  && cave.wind === 0 && cave.creaks === 0 && cave.drips >= 1 && cave.drips <= 4 && !err, info };
   }"""),
 
