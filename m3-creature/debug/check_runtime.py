@@ -366,7 +366,7 @@ CHECKS = [
     return { ok: info.按P後在地底 && info.可以分裂 && !info.卡在東西裡 && info.再按P離原位 < 0.01, info };
   }"""),
 
-  ("D18", "聲音：飛行時不會一直響（拍翅聲目前關掉）；漂浮時核心亮到頂才響；叫一聲後每隻幼體都會回應；睡著時不會自己叫", """async () => {
+  ("D18", "聲音：飛行時不會一直響（拍翅聲目前關掉）；漂浮時核心亮到頂才響；叫一聲後每隻幼體都會回應；沒按 C 不會自己叫（醒著、睡著都一樣）", """async () => {
     const info = {};
     __t.reset(); flight.pos = [0, 0, 0];
     const run = (sec, m) => {
@@ -389,12 +389,17 @@ CHECKS = [
     playCall([0, 1, 0]);
     run(5, 'hover');   // 幼體叫完再停一下才回，所以等 5 秒
     info.叫一聲後幼體回應 = sound.stats.replies + ' / ' + young.length;
+    // 醒著但沒按 C：不會自己叫（使用者：按 C 才叫）
+    young.length = 0; sound.stats.calls = 0; sound.nextCallAt = 0; setMode('hover');
+    run(60, 'hover');
+    info.醒著60秒沒按C自己叫了 = sound.stats.calls;
+    const awakeCalls = sound.stats.calls;
     // 睡著：60 秒內不會自己叫
     young.length = 0; sound.stats.calls = 0; sound.nextCallAt = 0; setMode('sleep'); sleepBlend = 1;
     run(60, 'sleep');
     info.睡著60秒自己叫了 = sound.stats.calls;
     __t.reset(); flight.pos = [0, 0, 0];
-    return { ok: p1 > 3 && h1 === 0 && (SND.flapVolume === 0 || (f1 >= 18 && f1 <= 30)) && p2 > 0 && p2 === h2 && sound.stats.calls === 0 && info.叫一聲後幼體回應 === '3 / 3', info };
+    return { ok: p1 > 3 && h1 === 0 && (SND.flapVolume === 0 || (f1 >= 18 && f1 <= 30)) && p2 > 0 && p2 === h2 && sound.stats.calls === 0 && awakeCalls === 0 && info.叫一聲後幼體回應 === '3 / 3', info };
   }"""),
 
   ("D21", "環境音：地面上偶爾吹一陣風（不是一直吹；飛越高越大）、樹葉沙沙聲跟著風（沒風就不響）、地上的落葉草叢聲也跟著風、背景轟鳴一直都在（地底比較大）、地底有機器運轉聲、偶爾的廢墟嘎吱聲（目前關掉）、沒有滴水；地底偶爾有滴水聲（不是連續不斷）、沒有風和嘎吱；打開聲音也不會出錯", """async () => {

@@ -191,7 +191,8 @@ const CONFIG = {
     // （上一版有 2.76、5.4、8.93 倍這種「鐘」的泛音，使用者覺得像鈴鐺、太亮，拿掉了）
     partials: [[1, 1], [1.003, 0.7], [2.0, 0.1], [3.0, 0.025]],
     brightness: 2200,          // 高頻留到多高（Hz）。越小越柔，越大越亮
-    callEvery: [25, 45],       // 隔幾秒自己叫一次（醒著的時候）
+    autoCall: false,           // 牠會不會自己叫（使用者：不要自己叫，按 C 才叫；改成 true 就會每隔 callEvery 秒自己叫一次）
+    callEvery: [25, 45],       // 自己叫的話，隔幾秒叫一次（醒著的時候）
     callPitch: [494, 587, 440],// 叫聲：從第一個音滑到第二個，再滑到第三個（Hz）
     youngPitch: 1.5,           // 幼體回應的音高是成體的幾倍（比較高）
     youngDelay: [2.4, 3.6],    // 幼體聽到叫聲後，隔幾秒回應（從成體開始叫算起；成體叫聲約 1.7 秒，原本 0.6～1.4 秒會疊在一起，改成叫完再停一下才回）
@@ -2352,7 +2353,7 @@ function updateSound(dt, pose, corePos, eye, target) {
   // 醒著的時候，偶爾自己叫一聲
   const now = breedClock;
   if (!sound.nextCallAt) sound.nextCallAt = now + 6;
-  if (mode !== 'sleep' && pose.sleep < 0.1 && now >= sound.nextCallAt) {
+  if (SND.autoCall && mode !== 'sleep' && pose.sleep < 0.1 && now >= sound.nextCallAt) {
     playCall(corePos);
     sound.nextCallAt = now + lerp(SND.callEvery[0], SND.callEvery[1], Math.random());
   }
