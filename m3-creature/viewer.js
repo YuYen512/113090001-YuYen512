@@ -194,7 +194,7 @@ const CONFIG = {
     drip: 0.22,                // 地底滴水聲（照使用者第二個參考範例「寧靜水滴聲」重做）
     dripEvery: [15, 35],       // 隔幾秒滴一下（使用者：偶爾有就好 → 6～16 秒 → 再拉長，不會隨時都有水在滴）
     dripPair: 0.15,            // 有多少機會連著滴兩下（原本 0.3）
-    dripCave: 0.35,            // 水滴後面那段很長、很暗的洞穴回音（參考「恐怖水滴聲」的陰森感；使用者：一點點就好、不要太大聲）
+    dripCave: 1.0,             // 水滴後面那段很長、很暗的洞穴回音（參考「恐怖水滴聲」的陰森感；使用者：一點點就好、不要太大聲）。0.35 時使用者聽不到，調大
     dripEcho: 2.5,             // 水滴的回音是其他聲音的幾倍（參考「恐怖水滴聲」：水滴後面有很長的洞穴回音，聽起來才像在洞裡滴進水裡）
     rumble: 0.08,               // 背景的低沉轟鳴（參考「外気」「ゴゴゴ激しい地鳴り音」）：一直都在、很小聲
     rumbleCave: 1.7,           // 地底的轟鳴是地面的幾倍，而且比較粗（像地鳴り的「ゴゴゴ」）
@@ -1870,12 +1870,12 @@ function waterSurfaceBuffer(ctx, seconds) {
     let t = Math.random() * 0.2;
     while (t < seconds) {
       const w = lap(t);
-      t += -Math.log(1 - Math.random()) / (0.3 + 7 * w * w);   // 水波起來時一秒 7 個左右，退下去時很少
+      t += -Math.log(1 - Math.random()) / (0.1 + 2.5 * w * w); // 水波起來時一秒 2～3 個，退下去時很少（原本一秒 7 個，使用者覺得太密）
       if (t >= seconds) break;
-      const f0 = Math.pow(10, Math.log10(380) + Math.random() * (Math.log10(2400) - Math.log10(380)));
-      const dur = 0.012 + 0.035 * (500 / f0);                  // 大氣泡（低音）比較長
-      const rise = 0.15 + 0.35 * Math.random();
-      const amp = (0.25 + 0.75 * Math.random()) * (0.4 + 0.6 * w) * (f0 < 900 ? 1 : 0.7);
+      const f0 = Math.pow(10, Math.log10(200) + Math.random() * (Math.log10(900) - Math.log10(200)));   // 原本 380～2400 Hz，使用者覺得太高
+      const dur = 0.02 + 0.04 * (300 / f0);                    // 大氣泡（低音）比較長
+      const rise = 0.08 + 0.2 * Math.random();                 // 往上滑少一點，比較不會「啾」
+      const amp = (0.25 + 0.75 * Math.random()) * (0.4 + 0.6 * w);
       const at = Math.floor(t * sr), m = Math.floor(dur * 4 * sr);
       let p = 0;
       for (let i = 0; i < m; i++) {
@@ -1982,9 +1982,9 @@ function startAmbient(ctx, graph) {
   water.buffer = waterSurfaceBuffer(ctx, 8);
   water.loop = true;
   const waterLow = ctx.createBiquadFilter();
-  waterLow.type = 'highpass'; waterLow.frequency.value = 250;
+  waterLow.type = 'highpass'; waterLow.frequency.value = 150;
   const waterTop = ctx.createBiquadFilter();
-  waterTop.type = 'lowpass'; waterTop.frequency.value = 5000;
+  waterTop.type = 'lowpass'; waterTop.frequency.value = 3000;
   const waterTone = ctx.createBiquadFilter();             // 不特別加強哪一段
   waterTone.type = 'peaking'; waterTone.frequency.value = 1000; waterTone.Q.value = 0.7; waterTone.gain.value = 0;
   const waterGain = ctx.createGain();
