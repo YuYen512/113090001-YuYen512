@@ -169,7 +169,7 @@ const CONFIG = {
     circleRadius: 2.4,         // 繞著成體飛的半徑（公尺）
     // 分光：呼喚幼體回來後，成體和幼體尾巴碰尾巴（不限方向，碰得到就好），成體把光分給幼體
     //   成體核心快速閃動 → 光沿著成體的尾巴流到末端 → 流進幼體的尾巴 → 換幼體快速閃動（幼體不會突然長大）
-    shareTimes: [0.8, 0.9, 0.7, 0.7, 0.9, 0.6],  // 各段幾秒：靠過去／尾巴伸過去碰到、成體閃、光流過成體尾巴、流過幼體尾巴、幼體閃、尾巴收回
+    shareTimes: [0.8, 1.2, 0.7, 0.7, 1.2, 0.6],  // 各段幾秒：靠過去／尾巴伸過去碰到、成體閃、光流過成體尾巴、流過幼體尾巴、幼體閃、尾巴收回
     youngGlow: 0.55,           // 幼體的菌絲和核心比成體暗多少（菌絲還很微弱）
   },
 
@@ -1144,6 +1144,9 @@ const staminaText = document.getElementById('staminaText');
 const clockEl = document.getElementById('clock');
 const fungusEl = document.getElementById('fungusCount');
 const offspringEl = document.getElementById('offspring');
+// 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
+const VIEWER_VERSION = '20261224-20';
+{ const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
   mode = m;
@@ -1652,10 +1655,10 @@ function updateShare(dt, pose) {
     y.reach = aim(yp, Y); y.curl = Y.curl;
   } else if (seg > 0) { S.t = Math.min(S.t, ends[0] - 0.01); }        // 還沒碰到就先別開始分
   if (seg < T.length - 1 && (y.nestGap === undefined || y.nestGap > 0.15)) { S.t = 0; S.reach = null; S.curl = null; y.reach = null; y.curl = null; }   // 幼體還沒在翅膀下面待好：尾巴先不動，等牠待好再慢慢捲過去
-  if (seg === 1) S.adultFlick = 0.7 * (0.5 + 0.5 * Math.sin(S.t * 45));  // 成體快速閃動
+  if (seg === 1) S.adultFlick = 0.7 * (0.5 + 0.5 * Math.sin(S.t * 22));  // 成體快速閃動（原本 45，使用者覺得太快，慢一半）
   if (seg === 2) S.band = [u, 1];                                       // 光從成體的尾巴根部流到末端
   if (seg === 3) y.shareBand = [1 - u, 1];                              // 再從幼體的尾巴末端流回幼體身上
-  if (seg === 4) y.shareFlick = 0.9 * (0.5 + 0.5 * Math.sin(S.t * 45)); // 換幼體快速閃動
+  if (seg === 4) y.shareFlick = 0.9 * (0.5 + 0.5 * Math.sin(S.t * 22)); // 換幼體快速閃動（一樣慢一半）
 }
 
 // 幼體的姿勢：借用成體這一幀的動作（拍翅、脈動），搬到幼體的位置、縮小。
