@@ -135,15 +135,16 @@ const CONFIG = {
 
   // 地底冷卻池
   coolingPool: {
-    glow: [0.06, 0.36, 0.72],  // 池水藍光的顏色和亮度（照片裡是偏藍綠的光）
-    light: [0.16, 0.55, 1.3],  // 池水照亮四周牆壁的光（池子變大了，照亮的範圍也大）
+    glow: [0.1, 0.55, 0.9],    // 池水藍光的顏色和亮度（照片裡是偏藍綠的光）
+    light: [0.3, 0.95, 1.9],   // 池水照亮四周牆壁的光（池子變大了，照亮的範圍也大；使用者：再亮一點、像照片看得清楚）
+    ambient: [0.55, 0.6, 0.62], // 地底的環境光：像廠房裡還有一點點照明，看得清欄杆、牆和吊車（原本 0.02～0.04，太暗）
     clear: 0.12,               // 水面有多透明（0 = 完全透明、1 = 完全看不到水裡）。參考照片：水很清，看得到池底的燃料架
-    deep: [0.008, 0.1, 0.18],  // 越深越變成這個顏色（深的藍綠）
+    deep: [0.015, 0.16, 0.24], // 越深越變成這個顏色（深的藍綠）
     absorb: 0.07,              // 水「吃掉」顏色的速度：每深一公尺越藍一點（照片的水很清，十幾公尺深還看得到底）
     bottomGlow: [0.04, 0.45, 0.85],  // 池底發出的藍光（照片裡池底的燃料架附近最亮）
     lamps: [0.35, 0.75, 1.0],  // 池壁水下的燈（照片 1：水面下一排燈）
-    fog: 0.022,                // 地底的黑霧有多濃：廠房很大，遠處沒入黑暗、看不到邊（100 公尺外只剩一成）
-    fogColor: [0.004, 0.016, 0.026],
+    fog: 0.015,                // 地底的霧有多濃：廠房很大，遠處沒入霧裡、看不到邊（原本 0.022，調淡讓近處看得清楚）
+    fogColor: [0.05, 0.09, 0.1],
   },
 
   // 繁殖：自行分裂。在地底冷卻池邊，核心分出一小顆光，包成卵黏在池壁上，孵出幼體
@@ -691,7 +692,7 @@ void main() {
   float fres = pow(1.0 - max(V.y, 0.0), 3.0);
   vec3 col = u_glow * (0.25 + 0.5 * caustic);
   col += vec3(0.3, 0.75, 0.95) * fres * 0.16;
-  float a = mix(u_clear, 0.62, fres) + 0.1 * caustic;      // 斜斜看也不要太像鏡子，水裡的藍光才透得出來
+  float a = mix(u_clear, 0.5, fres) + 0.1 * caustic;      // 斜斜看也不要太像鏡子，水裡的藍光才透得出來
   // 生物飛近時，牠的光倒映在水面上
   vec3 L = u_corePos - v_w;
   col += u_coreColor * u_coreI * 0.6 / (1.0 + dot(L, L) * 0.25) * (0.6 + 0.4 * caustic);
@@ -777,7 +778,7 @@ uniform float u_coreI, u_coreLight, u_fogDensity;
 // 地底冷卻池：房間範圍 (x0, x1, z0, z1)、洞口範圍、天花板底面高度、池水的光（位置、顏色）
 uniform vec4 u_room, u_hole; uniform float u_ceilY; uniform vec3 u_poolLightPos, u_poolLight;
 // 冷卻池（池壁內側的範圍）、水面和池底的高度、水裡的顏色、地底的霧
-uniform vec4 u_pool; uniform float u_waterY, u_basinY, u_absorb, u_caveFog; uniform vec3 u_deep, u_bottomGlow, u_lamps, u_caveFogColor;
+uniform vec4 u_pool; uniform float u_waterY, u_basinY, u_absorb, u_caveFog; uniform vec3 u_deep, u_bottomGlow, u_lamps, u_caveFogColor, u_caveAmb;
 out vec4 o;
 
 float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -813,8 +814,8 @@ vec3 lit(vec3 N, vec3 base) {
   vec3 P = vec3(qn.x, u_waterY + 0.3, qn.y) - v_wpos;
   float pd2 = dot(P, P);
   float pf = max(dot(N, P * inversesqrt(max(pd2, 1e-4))), 0.0) * 0.8 + 0.2;
-  vec3 pool = u_poolLight * pf / (1.0 + pd2 * 0.012) * ug;
-  vec3 sky = (amb + u_moonColor * moon) * (1.0 - ug) + vec3(0.02, 0.03, 0.04) * ug;   // 地底：很暗，但看得出欄杆、吊車的輪廓
+  vec3 pool = u_poolLight * pf / (1.0 + pd2 * 0.006) * ug;
+  vec3 sky = (amb + u_moonColor * moon) * (1.0 - ug) + u_caveAmb * (0.75 + 0.25 * max(N.y, 0.0)) * ug;   // 地底的環境光
   return base * (sky + core + pool);
 }
 vec3 fogged(vec3 c) {
@@ -3161,9 +3162,11 @@ function frame(now) {
       gl.uniform3fv(eu.u_lamps, CP.lamps);
       gl.uniform1f(eu.u_caveFog, CP.fog);
       gl.uniform3fv(eu.u_caveFogColor, CP.fogColor);
+      gl.uniform3fv(eu.u_caveAmb, CP.ambient);
     } else {
       gl.uniform4f(eu.u_room, 1, 0, 1, 0);
       gl.uniform4f(eu.u_pool, 1, 0, 1, 0);
+      gl.uniform3f(eu.u_caveAmb, 0, 0, 0);
     }
     gl.uniform1f(eu.u_fogDensity, E.fogDensity);
     gl.uniform3fv(eu.u_corePos, corePos);
