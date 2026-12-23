@@ -424,6 +424,39 @@ CHECKS = [
                  && cave.wind === 0 && cave.creaks === 0 && cave.drips >= 1 && cave.drips <= 4 && !err, info };
   }"""),
 
+  ("D24", "和其他個體、環境的互動：呼喚之後幼體會飛回成體身邊、繞一繞再自己散開；起風時翅膀往兩側收，風停了再張開", """async () => {
+    const info = {};
+    __t.reset(); flight.pos = [0, 4, 0]; setMode('hover');
+    const step = (sec, each) => { for (let i = 0; i < sec * 60; i++) { const dt = 1 / 60; updateFlight(i * dt, dt); updateStamina(dt); updateBreeding(dt); const pose = animate(i * dt, dt); updateAmbient(dt); if (each) each(pose); } };
+    // 兩隻幼體在 15 公尺外
+    young.length = 0;
+    for (const [dx, dz] of [[14, 3], [-10, 11]]) young.push({ pos: [dx, 4, dz], heading: 0, age: 60, scale: 0.4, born: [dx, 4, dz], goal: null });
+    step(3);
+    const before = young.map((y) => +Math.hypot(...sub(y.pos, flight.pos)).toFixed(1));
+    playCall([0, 4, 0]);
+    let closest = young.map(() => Infinity), circled = young.map(() => 0);
+    step(25, () => young.forEach((y, k) => { closest[k] = Math.min(closest[k], Math.hypot(...sub(y.pos, flight.pos))); if (y.state === 'circle') circled[k] += 1 / 60; }));
+    let far = young.map(() => 0);
+    step(30, () => young.forEach((y, k) => { far[k] = Math.max(far[k], Math.hypot(...sub(y.pos, flight.pos))); }));
+    info.呼喚前離成體 = before.join('、') + ' 公尺';
+    info.呼喚後最靠近 = closest.map((v) => v.toFixed(1)).join('、') + ' 公尺';
+    info.繞著飛了 = circled.map((v) => v.toFixed(1)).join('、') + ' 秒';
+    info.之後散開到 = far.map((v) => v.toFixed(1)).join('、') + ' 公尺';
+    const callOk = closest.every((v) => v < 3.5 && v > 1.5) &&   // 飛回來，但不會鑽進成體的身體
+      circled.every((v) => v > 3) && far.every((v) => v > 5);
+    // 起風：翅膀往兩側收；風停了再張開
+    young.length = 0; flight.pos = [0, 6, 0];
+    amb.gustAt = amb.clock + 0.5; amb.gustLen = 16; amb.gustPower = 1;
+    let maxFold = 0; step(9, () => { maxFold = Math.max(maxFold, wingFold.r, wingFold.l); });
+    amb.gustAt = amb.clock + 999; amb.gustLen = 1;
+    step(12);
+    const after = Math.max(wingFold.r, wingFold.l);
+    info.起風時翅膀收了 = (maxFold * 180 / Math.PI).toFixed(0) + ' 度';
+    info.風停後 = (after * 180 / Math.PI).toFixed(0) + ' 度';
+    __t.reset(); flight.pos = [0, 0, 0];
+    return { ok: callOk && maxFold > 25 * Math.PI / 180 && after < 5 * Math.PI / 180, info };
+  }"""),
+
   ("D08", "飛行高度上限維持 30（已決定維持現狀，冷卻塔頂端暫時飛不到）", """async () => {
     const tower = COL.cyls.find((c) => c.shell);
     const top = tower.base[1] + tower.height;

@@ -47,6 +47,7 @@ const CONFIG = {
     foldSpeed: 18,             // 收起來的速度（要快，才不會插進牆裡）
     openSpeed: 2.5,            // 張開的速度（慢一點比較自然）
     flapReduce: 0.6,           // 完全收起時，拍動幅度減少多少
+    windDeg: 40,               // 起風時翅膀往身體兩側收幾度（風越大收越多；使用者：不用躲、也不倒掛，翅膀收到兩邊就好）
   },
   // 翅膀上的光點與小菌絲（位置和形狀由 Rust 產生，這裡只管亮度）
   wingSpots: {
@@ -163,6 +164,9 @@ const CONFIG = {
     youngLinger: [3, 8],       // 幼體到了一個地方，停下來看幾秒
     startYoung: 1,             // 每次打開或重新整理網頁，一開始就有幾隻幼體在成體旁邊（0 = 沒有，要自己去冷卻池繁殖）
     youngRoam: 12,             // 幼體通常在附近幾公尺內找下一個想去的地方
+    comeSpeed: 1.6,            // 被呼喚時，幼體飛回成體身邊的速度是平常的幾倍
+    circleTime: [6, 10],       // 飛到成體身邊後，繞著成體飛幾秒再自己散開
+    circleRadius: 2.4,         // 繞著成體飛的半徑（公尺）
     youngGlow: 0.55,           // 幼體的菌絲和核心比成體暗多少（菌絲還很微弱）
   },
 
@@ -1503,6 +1507,19 @@ function updateYoung(dt) {
       input.climb = clamp1((y.born[1] + 0.8 - y.pos[1]) / 1.5) * 0.5;
     } else if (!asleep) {
       y.timer = (y.timer || 0) + dt;
+      // 被呼喚了：回應完飛回成體身邊（come），到了就繞著成體飛一下（circle），再自己散開
+      if (y.comeAt && breedClock >= y.comeAt) { y.comeAt = 0; y.state = 'come'; y.timer = 0; y.orbitA = Math.atan2(y.pos[0] - flight.pos[0], y.pos[2] - flight.pos[2]); }
+      if (y.state === 'come' || y.state === 'circle') {
+        if (y.state === 'circle') y.orbitA += dt * 0.8;
+        const R = BR.circleRadius * (0.85 + 0.3 * Math.sin(y.born[0] * 3.1));
+        const target = [flight.pos[0] + Math.sin(y.orbitA) * R, flight.pos[1] + 0.3 + 0.35 * Math.sin(y.timer * 1.3 + y.born[2]), flight.pos[2] + Math.cos(y.orbitA) * R];
+        input = steerTo(route(target, y.pos), y.pos, y.heading).input;
+        const d = Math.hypot(...sub(target, y.pos));
+        if (y.state === 'come' && d < 1.3) { y.state = 'circle'; y.timer = 0; y.circleFor = lerp(BR.circleTime[0], BR.circleTime[1], Math.random()); }
+        else if ((y.state === 'circle' && y.timer > y.circleFor) || (y.state === 'come' && y.timer > 45)) { y.state = 'go'; y.goal = null; y.timer = 0; }
+        y.boost = y.state === 'come' ? BR.comeSpeed : 1;
+      } else {
+      y.boost = 1;
       if (!y.goal) { y.goal = youngPickGoal(y); y.state = 'go'; y.timer = 0; y.best = Infinity; y.lastProgress = 0; }
       if (y.state === 'go') {
         const wp = route(y.goal, y.pos);
@@ -1516,16 +1533,24 @@ function updateYoung(dt) {
         input.turn = 0.3 * Math.sin(y.timer * 0.7 + y.born[0]);          // 停下來東張西望
         if (y.timer > y.lingerFor) y.goal = null;
       }
+      }
     }
     // 飛起來：和成體一樣的方式（轉向、前進、上升），速度比較慢
     y.heading += input.turn * FL.turnRate * 0.9 * dt;
-    const want = Math.max(0, input.fwd) * BR.youngSpeed;
+    const want = Math.max(0, input.fwd) * BR.youngSpeed * (y.boost || 1);
     y.speed = (y.speed || 0) + (want - (y.speed || 0)) * ease(2.5, dt);
     y.vy = (y.vy || 0) + (input.climb * FL.climbSpeed * 0.8 - (y.vy || 0)) * ease(3, dt);
     y.pos[0] += Math.sin(y.heading) * y.speed * dt;
     y.pos[2] += Math.cos(y.heading) * y.speed * dt;
     y.pos[1] += y.vy * dt;
     const r = 0.95 * y.scale;
+    // 不要鑽進成體的身體、也不要和別的幼體疊在一起（被呼喚飛回來時特別容易靠太近）
+    const keepOff = (c, minD) => {
+      const d = sub(y.pos, c), L = Math.hypot(...d);
+      if (L < minD && L > 1e-4) for (let k = 0; k < 3; k++) y.pos[k] = c[k] + d[k] / L * minD;
+    };
+    keepOff(flight.pos, 1.6 + r);
+    for (const o of young) if (o !== y) keepOff(o.pos, (o.scale + y.scale) * 0.95);
     resolveCollisions(y.pos, r);
     y.pos[1] = Math.max(y.pos[1], groundHeightAt(y.pos[0], y.pos[2], y.pos[1]) + r + 0.15);
     y.pos[1] = Math.min(y.pos[1], FL.ceilingY);
@@ -1777,6 +1802,7 @@ function playCall(corePos) {
   young.forEach((y, k) => {
     const delay = lerp(SND.youngDelay[0], SND.youngDelay[1], (k * 0.37 + Math.random() * 0.5) % 1);
     y.replyAt = breedClock + delay;
+    y.comeAt = y.replyAt + 0.4;                           // 回應完就飛回成體身邊
   });
   if (!sound.on) return;
   const t0 = sound.ctx.currentTime + 0.02;
@@ -2154,6 +2180,7 @@ function updateAmbient(dt) {
   // 開頭和結尾都很平緩（慢慢起風、慢慢停），中間忽強忽弱
   const shape = u > 0 && u < 1 ? Math.pow(0.5 - 0.5 * Math.cos(2 * Math.PI * u), 0.7) * 0.75 * (0.85 + 0.1 * Math.sin(c * 0.7) + 0.05 * Math.sin(c * 1.9)) : 0;   // 最大聲的地方壓低（使用者：最大聲時再小一點），整陣風比較平均
   const gust = shape * amb.gustPower;
+  amb.gustNow = under ? 0 : gust;                        // 給翅膀用：起風時往兩側收
   const height = clamp01((flight.pos[1] - groundHeightAt(flight.pos[0], flight.pos[2], flight.pos[1])) / 20);
   const wind = under ? 0 : SND.wind * gust * lerp(1, SND.windHigh, height);
   sound.stats.wind = wind;
@@ -2642,6 +2669,8 @@ function animate(t, dt) {
         if (wingIsClear(root, side, deg(a))) { target = deg(a); break; }
       }
     }
+    // 起風時：翅膀往身體兩側收一點（風越大收越多），風停了再慢慢張開
+    if (sk < 0.5) target = Math.max(target, deg(WF.windDeg) * clamp01((amb.gustNow || 0) / 0.6));
     if (target > wingFold[key] && COL && sk < 0.5 && !wingIsClear(root, side, wingFold[key])) {
       wingFold[key] = target;                    // 現在的角度已經碰到東西了：立刻收好，不慢慢收
     } else {
