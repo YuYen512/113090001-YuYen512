@@ -1525,7 +1525,7 @@ function youngPickGoal(y) {
 }
 
 function updateYoung(dt) {
-  const asleep = sleepBlend > 0.5;                       // 成體睡著時（天亮了），幼體也停下來睡
+  const asleep = false;                                  // 成體睡著時，幼體不用跟著睡，繼續自己到處飛（使用者的設定）
   for (const y of young) {
     y.age += dt;
     y.scale = lerp(BR.youngStart, BR.youngScale, smooth(Math.min(1, y.age / BR.growTime)));
@@ -1658,8 +1658,13 @@ function updateShare(dt, pose) {
   if (seg === 4) y.shareFlick = 0.9 * (0.5 + 0.5 * Math.sin(S.t * 45)); // 換幼體快速閃動
 }
 
-// 幼體的姿勢：借用成體這一幀的動作（拍翅、脈動、睡覺），搬到幼體的位置、縮小
-function youngPose(pose, y) {
+// 幼體的姿勢：借用成體這一幀的動作（拍翅、脈動），搬到幼體的位置、縮小。
+// 成體睡著時（翅膀包起來），幼體還醒著：改用剛剛錄下來的「醒著的動作」重複播放（使用者：成體睡覺時幼體不用跟著睡）
+const awakeTape = [];
+function youngPose(livePose, y) {
+  const pose = livePose.sleep > 0.02 && awakeTape.length > 30
+    ? Object.assign({}, awakeTape[Math.floor(breedClock * 60 + (y.born[0] || 0) * 7) % awakeTape.length], { shareFlick: 0 })
+    : livePose;
   const A = Mat.chain(
     Mat.translate(...y.pos), Mat.rotY(y.heading), Mat.scale(y.scale),
     Mat.rotY(-pose.anchorYaw), Mat.translate(-pose.anchor[0], -pose.anchor[1], -pose.anchor[2]),
@@ -2812,7 +2817,7 @@ function animate(t, dt) {
     world[i] = b.parent < 0 ? l : Mat.mul(world[b.parent], l);
   });
 
-  return {
+  const out = {
     world,
     coreI,
     wave,
@@ -2825,6 +2830,9 @@ function animate(t, dt) {
     eyeGlow: CONFIG.eyeSpots.glow * lerp(1, CONFIG.eyeSpots.sleepGlow, sk),
     anchor, anchorYaw,                                  // 幼體借用這一幀的動作時，用來換算位置
   };
+  // 把醒著的動作錄下來（最近 2 秒）：成體睡著時，幼體還是醒著，就重複播放這段動作（繼續拍翅膀飛）
+  if (sk < 0.02 && !shareFx.y) { awakeTape.push(out); if (awakeTape.length > 120) awakeTape.shift(); }
+  return out;
 }
 
 // ---------------------------------------------------------------------
@@ -3491,7 +3499,7 @@ function frame(now) {
     const yp = youngPose(pose, y);
     gl.uniform3fv(progGlow.u.u_center, Mat.apply(yp.world[boneIndex.core], [0, 0, 0]));
     gl.uniform1f(progGlow.u.u_size, DATA.params.core_radius * 6 * y.scale);
-    gl.uniform1f(progGlow.u.u_int, (0.3 + 0.8 * pose.coreI) * BR.youngGlow);
+    gl.uniform1f(progGlow.u.u_int, (0.3 + 0.8 * yp.coreI) * BR.youngGlow);   // 用幼體自己的亮度（成體睡著時幼體還是醒著的亮度）
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
 

@@ -494,6 +494,28 @@ CHECKS = [
     return { ok: shareFx.done >= 2 && seq.includes('A閃,A尾,Y尾,Y閃') && touch.length && Math.max(...touch) < 0.4 && stretch < 0.3 && grew.every((g) => Math.abs(g) < 0.01), info };
   }"""),
 
+  ("D26", "成體睡覺時幼體不用跟著睡，繼續自己飛（動作是醒著的、翅膀沒有包起來）；沒有呼喚時，幼體不會自己飛過來分光", """async () => {
+    const info = {};
+    __t.reset(); flight.pos = [0, 4, 0]; setMode('hover');
+    young.length = 0;
+    for (const [dx, dz] of [[8, 3], [-6, 7]]) young.push({ pos: [dx, 4, dz], heading: 0, age: BR.growTime + 10, scale: BR.youngScale, born: [dx, 4, dz], goal: null });
+    const step = (sec, each) => { for (let i = 0; i < sec * 60; i++) { const dt = 1 / 60; updateFlight(i * dt, dt); updateStamina(dt); updateBreeding(dt);
+      const pose = animate(i * dt, dt); updateShare(dt, pose); if (each) each(pose); } };
+    step(4);                                                  // 先醒著一下（錄下醒著的動作）
+    let came = 0; const doneBefore = shareFx.done;          // 前面的檢查分過光，所以比較前後的差
+    setMode('sleep');
+    let path = young.map(() => 0), prev = young.map((y) => y.pos.slice()), maxSleep = 0, adultSleep = 0;
+    step(40, (pose) => { adultSleep = Math.max(adultSleep, pose.sleep);
+      young.forEach((y, k) => { path[k] += Math.hypot(...sub(y.pos, prev[k])); prev[k] = y.pos.slice(); maxSleep = Math.max(maxSleep, youngPose(pose, y).sleep);
+        if (y.state === 'come' || y.sharing) came++; }); });
+    info.成體睡著 = adultSleep > 0.95;
+    info.成體睡覺時幼體飛了 = path.map((v) => v.toFixed(0)).join('、') + ' 公尺';
+    info.幼體的動作像在睡覺 = maxSleep.toFixed(2) + '（0 = 醒著）';
+    info.沒呼喚卻飛過來分光 = came + ' 格';
+    __t.reset(); flight.pos = [0, 0, 0];
+    return { ok: adultSleep > 0.95 && path.every((v) => v > 8) && maxSleep < 0.05 && came === 0 && shareFx.done === doneBefore, info };
+  }"""),
+
   ("D08", "飛行高度上限維持 30（已決定維持現狀，冷卻塔頂端暫時飛不到）", """async () => {
     const tower = COL.cyls.find((c) => c.shell);
     const top = tower.base[1] + tower.height;
