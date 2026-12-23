@@ -194,6 +194,7 @@ const CONFIG = {
     drip: 0.22,                // 地底滴水聲（照使用者第二個參考範例「寧靜水滴聲」重做）
     dripEvery: [6, 16],        // 隔幾秒滴一下（使用者：不要連續不斷，偶爾有就好）
     dripPair: 0.3,             // 有多少機會連著滴兩下
+    dripEcho: 2.5,             // 水滴的回音是其他聲音的幾倍（參考「恐怖水滴聲」：水滴後面有很長的洞穴回音，聽起來才像在洞裡滴進水裡）
     rumble: 0.08,               // 背景的低沉轟鳴（參考「外気」「ゴゴゴ激しい地鳴り音」）：一直都在、很小聲
     rumbleCave: 1.7,           // 地底的轟鳴是地面的幾倍，而且比較粗（像地鳴り的「ゴゴゴ」）
     machine: 0.035,            // 地底的機器運轉聲：廢棄的冷卻設備好像還在轉，很小聲（只在地底）
@@ -1997,40 +1998,45 @@ function playCreak(pos, gust) {
 // 滴水：
 //   第 1 版：650～1350 Hz、音高往上滑 → 太尖太細
 //   第 2 版（參考「水が滴る音」）：700 或 1200 Hz → 太悶
-//   第 3 版：取中間、尾巴拉長到 0.15 秒、一串小水滴＋水波聲 → 使用者覺得還是不太像，換新的參考範例
-//   第 4 版（現在，參考「寧靜水滴聲」）：分析範例裡最清楚的水滴 ——
-//     音高集中在 950～1030 Hz，落下時只往下掉一點點（約 8%）；
-//     聲音很短：0.01 秒剩一半、0.02 秒就快沒了（乾淨的一聲「滴」），0.04 秒時有一下很小的回彈；
-//     泛音在主音的 1.8、2.5、4.7 倍（不整齊的比例，水滴的特徵），越高的消失得越快；
-//     之後慢慢變小的感覺，主要是洞穴的回音
-function dripSound(ctx, t, f, vol, pos) {
-  const out = ctx.createGain();
-  for (const [mul, a, dec] of [[1, 1, 0.022], [1.8, 0.3, 0.014], [2.5, 0.25, 0.011], [4.7, 0.1, 0.007]]) {
-    const o = ctx.createOscillator();
-    o.type = 'sine';
-    o.frequency.setValueAtTime(f * mul, t);
-    o.frequency.exponentialRampToValueAtTime(f * mul * 0.92, t + 0.03);
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0, t);
-    g.gain.linearRampToValueAtTime(vol * a, t + 0.002);
-    g.gain.setTargetAtTime(0, t + 0.002, dec);
-    o.connect(g).connect(out);
-    o.start(t);
-    o.stop(t + 0.2);
-  }
-  const placed = placeAt(ctx, out, pos, 5);
+//   第 3 版：取中間、尾巴拉長到 0.15 秒、一串小水滴＋水波聲 → 還是不太像
+//   第 4 版（參考「寧靜水滴聲」）：很短的一聲＋1.8／2.5／4.7 倍泛音、音高往下 → 使用者說像木魚
+//     原因：①當時分析方法太粗，誤以為音高往下；用更精細的方法重看，範例的水滴其實 0.04 秒內往「上」升約 13%
+//          （水滴掉進水裡，水面下的小氣泡越來越小、音就越來越高 —— 木魚的音高完全不動）
+//          ②那幾個不整齊的泛音，正是敲木頭、金屬的特徵；範例的水滴其實幾乎是純音
+//          ③參考「恐怖水滴聲」：水滴後面有很長的洞穴回音（0.15 秒後還有 20～40%），這是「在洞裡滴進水裡」的感覺
+//   第 5 版（現在）：純音、0.04 秒內往上升約 15%；回音加長加強；
+//     三種混著出現：大多是清清的「滴」（900～1300 Hz）、有時高一點（1400～1750 Hz）、偶爾一聲低沉的「咚」（380～450 Hz，比較長）
+function dripSound(ctx, t, f, vol, pos, len) {
+  const o = ctx.createOscillator();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(f, t);
+  o.frequency.setValueAtTime(f, t + 0.012);                       // 前 0.01 秒音高先不動
+  o.frequency.exponentialRampToValueAtTime(f * 1.13, t + 0.045);  // 再往上升（範例：0.02～0.04 秒時升最多）
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0, t);
+  g.gain.linearRampToValueAtTime(vol, t + 0.002);
+  g.gain.setValueAtTime(vol, t + 0.005);
+  g.gain.setTargetAtTime(0, t + 0.005, len);
+  o.connect(g);
+  o.start(t);
+  o.stop(t + len * 8 + 0.05);
+  const placed = placeAt(ctx, g, pos, 5);
   placed.connect(sound.master);
-  placed.connect(sound.echoSend);                         // 洞穴的回音讓它慢慢淡掉
+  const wet = ctx.createGain();                            // 水滴特別送多一點到回音
+  wet.gain.value = SND.dripEcho;
+  placed.connect(wet).connect(sound.echoSend);
 }
 
 function playDrip(pos) {
   sound.stats.drips++;
   if (!sound.on || SND.drip <= 0) return;
   const ctx = sound.ctx, t = ctx.currentTime + 0.01;
-  const f = 930 + Math.random() * 140;
-  const vol = SND.drip * (0.35 + 0.65 * Math.random());  // 有遠有近：大多小聲，偶爾一滴比較大聲
-  dripSound(ctx, t, f, vol, pos);
-  dripSound(ctx, t + 0.035 + Math.random() * 0.01, f * 1.02, vol * 0.22, pos);   // 0.04 秒左右的小回彈
+  const r = Math.random();
+  const [f, len, loud] = r < 0.7 ? [900 + Math.random() * 400, 0.016, 1]        // 清清的「滴」
+                      : r < 0.9 ? [1400 + Math.random() * 350, 0.013, 0.8]     // 高一點的「滴」
+                      :           [380 + Math.random() * 70, 0.03, 1.3];       // 低沉的「咚」
+  const vol = SND.drip * loud * (0.35 + 0.65 * Math.random());   // 有遠有近
+  dripSound(ctx, t, f, vol, pos, len);
 }
 
 // 每一格都會呼叫：決定風多大、什麼時候嘎吱、什麼時候滴水。聲音關著的時候也照樣算（只是不出聲），方便檢查
