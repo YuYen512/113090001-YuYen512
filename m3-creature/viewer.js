@@ -201,7 +201,7 @@ const CONFIG = {
     machine: 0.035,            // 地底的機器運轉聲：廢棄的冷卻設備好像還在轉，很小聲（只在地底）
     machinePitch: 55,          // 機器的基本音高（Hz）。很低，筆電喇叭放不出來，但泛音（110、165、220…Hz）聽得到，耳朵會自己補出低音
     groundLeaves: 0.12,        // 地上的落葉＋草叢聲（參考「木枯らし」「草むらガサゴソ」）：跟著風一起，飛得越低越清楚
-    water: 0.05,               // 地底很細微的水面晃動聲（照「寧靜水滴聲」裡水滴之間的聲音重做；第一版是悶悶的低頻，方向錯了）。0.025 和範例一樣小聲，但地底還有轟鳴和機器聲，所以大一點點
+    water: 0.15,               // 地底很細微的水面晃動聲：很多很小的氣泡聲（見 waterSurfaceBuffer）。每個小氣泡大約是水滴的十分之一大
   },
 
   // 自己的行為：沒人操作時自己探索、天快亮時自己找地方躲起來
@@ -1851,31 +1851,39 @@ function groundRustleBuffer(ctx, seconds) {
   return buf;
 }
 
-// 地底很細微的水面晃動聲（分析「寧靜水滴聲」裡水滴之間的空檔）：
-//   頻率：1200～8000 Hz 一片柔柔的沙聲，1500～4500 Hz 最明顯
-//   起伏：每秒約 0.4～1.7 次慢慢變大變小（水面一波一波輕輕拍）
-//   4000 Hz 以上偶爾有很細的「噗」（小氣泡），左右兩邊幾乎不一樣（聲音從四面八方來）
-//   音量：比最大聲的水滴小很多（約 -39 dB），非常小聲
+// 地底很細微的水面晃動聲：
+//   第 1 版（很早以前）：悶悶的低頻雜訊 → 方向錯了
+//   第 2 版：照「寧靜水滴聲」水滴之間的頻率分布，做一片 1200～8000 Hz 的雜訊、一波一波起伏
+//           → 數字很像，但使用者聽起來是「沙沙聲」（一片雜訊在耳朵裡就是沙沙、嘶嘶，不像水）
+//   第 3 版（現在）：拿掉雜訊，改成很多個很小的「氣泡聲」—— 水面晃動、水流的聲音，其實是水裡的小氣泡在響：
+//     每個氣泡是很短、有音高的「啵」，音高往上滑一點（跟水滴同樣的原理，只是更小更輕）；
+//     大氣泡低沉、比較長（像「咕」），小氣泡高、比較短；
+//     跟著水面一波一波（每秒約 0.4～1.7 次）的節奏出現：水波起來時多幾個，退下去時幾乎沒有
 function waterSurfaceBuffer(ctx, seconds) {
   const sr = ctx.sampleRate, n = Math.floor(sr * seconds);
   const buf = ctx.createBuffer(2, n, sr);
+  const k = 2 * Math.PI / seconds;
   for (let ch = 0; ch < 2; ch++) {
-    const d = buf.getChannelData(ch), env = new Float32Array(n);
+    const d = buf.getChannelData(ch);
     const ph = [Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28];
-    for (let i = 0; i < n; i++) {                          // 水面拍動：幾個慢波疊在一起（頻率是 1/seconds 的整數倍，循環接得起來）
-      const t = i / sr, k = 2 * Math.PI / seconds;
-      const lap = 0.4 * Math.sin(k * 3 * t + ph[0]) + 0.3 * Math.sin(k * 7 * t + ph[1]) + 0.2 * Math.sin(k * 10 * t + ph[2]) + 0.15 * Math.sin(k * 14 * t + ph[3]);
-      env[i] = Math.pow(0.15 + 0.85 * Math.max(0, 0.5 + lap), 2.2);
-    }
-    for (let k = 0; k < seconds * 5; k++) {                // 小氣泡「噗」：每秒約 5 下、每下 0.002～0.006 秒
-      const at = Math.floor(Math.random() * n), len = Math.floor(sr * (0.002 + Math.random() * 0.004)), amp = 0.8 + Math.random() * 1.2;
-      for (let i = 0; i < len; i++) env[(at + i) % n] += amp * Math.exp(-4 * i / len);
-    }
-    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * env[i];
-    for (let k = 0; k < seconds * 1; k++) {                // 偶爾一個很小的氣泡音（往上滑的小「啵」）
-      const at = Math.floor(Math.random() * n), len = Math.floor(sr * 0.015), f = 1500 + Math.random() * 2000;
+    const lap = (t) => Math.max(0, Math.min(1, 0.35 + 0.3 * Math.sin(k * 3 * t + ph[0]) + 0.22 * Math.sin(k * 7 * t + ph[1]) + 0.15 * Math.sin(k * 10 * t + ph[2]) + 0.1 * Math.sin(k * 14 * t + ph[3])));
+    let t = Math.random() * 0.2;
+    while (t < seconds) {
+      const w = lap(t);
+      t += -Math.log(1 - Math.random()) / (0.3 + 7 * w * w);   // 水波起來時一秒 7 個左右，退下去時很少
+      if (t >= seconds) break;
+      const f0 = Math.pow(10, Math.log10(380) + Math.random() * (Math.log10(2400) - Math.log10(380)));
+      const dur = 0.012 + 0.035 * (500 / f0);                  // 大氣泡（低音）比較長
+      const rise = 0.15 + 0.35 * Math.random();
+      const amp = (0.25 + 0.75 * Math.random()) * (0.4 + 0.6 * w) * (f0 < 900 ? 1 : 0.7);
+      const at = Math.floor(t * sr), m = Math.floor(dur * 4 * sr);
       let p = 0;
-      for (let i = 0; i < len; i++) { p += 2 * Math.PI * f * (1 + 0.3 * i / len) / sr; d[(at + i) % n] += 0.15 * Math.sin(p) * Math.exp(-5 * i / len); }
+      for (let i = 0; i < m; i++) {
+        const x = i / sr;
+        p += 2 * Math.PI * f0 * (1 + rise * Math.min(1, x / dur)) / sr;
+        const e = Math.min(1, x / 0.0015) * Math.exp(-x / (dur / 2.5));
+        d[(at + i) % n] += amp * e * Math.sin(p);
+      }
     }
   }
   return buf;
@@ -1974,11 +1982,11 @@ function startAmbient(ctx, graph) {
   water.buffer = waterSurfaceBuffer(ctx, 8);
   water.loop = true;
   const waterLow = ctx.createBiquadFilter();
-  waterLow.type = 'highpass'; waterLow.frequency.value = 1200;
+  waterLow.type = 'highpass'; waterLow.frequency.value = 250;
   const waterTop = ctx.createBiquadFilter();
-  waterTop.type = 'lowpass'; waterTop.frequency.value = 8000;
-  const waterTone = ctx.createBiquadFilter();             // 1500～4500 Hz 稍微明顯一點
-  waterTone.type = 'peaking'; waterTone.frequency.value = 2600; waterTone.Q.value = 0.7; waterTone.gain.value = 3;
+  waterTop.type = 'lowpass'; waterTop.frequency.value = 5000;
+  const waterTone = ctx.createBiquadFilter();             // 不特別加強哪一段
+  waterTone.type = 'peaking'; waterTone.frequency.value = 1000; waterTone.Q.value = 0.7; waterTone.gain.value = 0;
   const waterGain = ctx.createGain();
   waterGain.gain.value = 0;
   water.connect(waterLow).connect(waterTop).connect(waterTone).connect(waterGain).connect(graph.master);
