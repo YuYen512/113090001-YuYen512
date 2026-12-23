@@ -71,6 +71,8 @@ pub struct EnvironmentConfig {
     pub fence_collapse: usize,
     /// 地面塌陷、底下是冷卻池的位置 (x, z)（會自動對齊地面網格）
     pub pool_site: (f32, f32),
+    /// 散布在世界各處的樹：(總共幾棵, 其中幾成是枯樹)
+    pub forest: (usize, f32),
 }
 
 impl Default for EnvironmentConfig {
@@ -94,12 +96,13 @@ impl Default for EnvironmentConfig {
                 FenceLine { a: (46.0, -9.0), b: (52.0, 30.0) },
                 FenceLine { a: (-14.0, 26.0), b: (20.0, 34.0) },
             ],
-            grass_density: 0.75,
-            max_grass_blades: 7000,
+            grass_density: 0.2,       // 使用者：不要草原，只剩零星的乾草
+            max_grass_blades: 1800,
             rubble_count: 160,
             cars: vec![(9.0, 10.0, 30.0), (-15.0, 4.0, 110.0), (25.0, -3.0, -40.0), (-28.0, -5.0, 70.0), (3.0, -47.0, 15.0)],
             fence_collapse: 3,
             pool_site: (0.0, 52.0),
+            forest: (60, 0.4),        // 使用者：可以多一點樹（像車諾比照片：活的樹都偏枯黃，還有很多光禿禿的枯樹）
         }
     }
 }
@@ -222,6 +225,16 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
 
 fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+}
+
+/// 枯萎的植物配色（使用者：樹不要這麼綠，要像車諾比照片那樣有點枯萎 —— 卡其色、墨綠色）。
+/// dry = 0 偏墨綠、還活著；1 偏枯黃、快枯了。每次會在附近隨機挑一點不一樣的顏色
+pub(super) fn dry_foliage(rng: &mut Rng, dry: f32) -> [f32; 3] {
+    // 墨綠 → 橄欖綠 → 卡其 → 枯褐 → 稻草黃
+    let stops = [[0.11, 0.14, 0.07], [0.18, 0.19, 0.09], [0.29, 0.26, 0.14], [0.27, 0.19, 0.1], [0.36, 0.31, 0.17]];
+    let t = (dry + rng.range(-0.18, 0.18)).clamp(0.0, 1.0) * (stops.len() - 1) as f32;
+    let i = (t.floor() as usize).min(stops.len() - 2);
+    scale3(mix3(stops[i], stops[i + 1], t - i as f32), rng.range(0.85, 1.12))
 }
 
 fn scale3(c: [f32; 3], k: f32) -> [f32; 3] {
@@ -359,10 +372,12 @@ fn build_ground(cfg: &EnvironmentConfig) -> Mesh {
     let step = size / n as f32;
     let h = |x: f32, z: f32| ground_height(cfg, x, z);
 
-    let dirt = [0.21, 0.185, 0.15];
-    let gravel = [0.26, 0.255, 0.24];
-    let dark = [0.12, 0.11, 0.095];
-    let dry_green = [0.21, 0.22, 0.13];
+    // 荒涼的地面（使用者：不要草原，像車諾比照片那樣荒蕪）：乾掉的泥土、碎石、灰白的沙土，零星一點枯草色
+    let dirt = [0.25, 0.22, 0.18];
+    let gravel = [0.3, 0.29, 0.26];
+    let dark = [0.14, 0.125, 0.105];
+    let dry_green = [0.27, 0.25, 0.17];
+    let pale = [0.33, 0.3, 0.25];
 
     for i in 0..=n {
         for j in 0..=n {
@@ -379,7 +394,8 @@ fn build_ground(cfg: &EnvironmentConfig) -> Mesh {
             let grass = fbm(x * 0.08 + 5.0, z * 0.08, seed + 13);
             let mut c = mix3(dirt, gravel, smoothstep(0.4, 0.7, a));
             c = mix3(c, dark, smoothstep(0.55, 0.8, b) * 0.7);
-            c = mix3(c, dry_green, smoothstep(0.5, 0.75, grass) * 0.6);
+            c = mix3(c, dry_green, smoothstep(0.55, 0.8, grass) * 0.4);
+            c = mix3(c, pale, smoothstep(0.62, 0.85, fbm(x * 0.03 - 9.0, z * 0.03, seed + 14)) * 0.35);   // 一大片一大片灰白的沙土
             m.add_vertex_full(Vec3::new(x, y, z), normal, [0.0, KIND_GROUND], 0.0, c);
         }
     }
@@ -441,8 +457,8 @@ fn build_grass(cfg: &EnvironmentConfig, rng: &mut Rng, m: &mut Mesh) {
                 let face = side.cross(tip - base).normalize_or(up);
                 let n = (face * 0.35 + up * 0.65).normalize_or(up);
                 let tone = rng.range(0.7, 1.15);
-                let base_c = scale3(mix3([0.2, 0.22, 0.09], [0.3, 0.27, 0.12], rng.next_f32()), tone);
-                let tip_c = scale3(mix3([0.36, 0.34, 0.16], [0.42, 0.37, 0.2], rng.next_f32()), tone);
+                let base_c = scale3(mix3([0.24, 0.22, 0.12], [0.31, 0.26, 0.14], rng.next_f32()), tone);   // 乾草：卡其、枯黃
+                let tip_c = scale3(mix3([0.4, 0.35, 0.2], [0.46, 0.4, 0.25], rng.next_f32()), tone);
                 let i0 = m.add_vertex_full(base - side, n, [0.0, KIND_PLANT], 0.0, base_c);
                 let i1 = m.add_vertex_full(base + side, n, [0.0, KIND_PLANT], 0.0, base_c);
                 let i2 = m.add_vertex_full(tip, n, [0.0, KIND_PLANT], height * 0.18, tip_c);
@@ -462,7 +478,7 @@ fn add_vine(m: &mut Mesh, rng: &mut Rng, top: Vec3, outward: Vec3, along: Vec3, 
     let mut p = top;
     // FIXED(R01): 改用 TAU（= 2π），原本的 6.28 少了一小段角度
     let wiggle_phase = rng.range(0.0, TAU);
-    let stem_c = [0.17, 0.21, 0.1];
+    let stem_c = [0.2, 0.18, 0.11];
     for i in 0..steps {
         let t = i as f32 / steps as f32;
         let sway = 0.05 + 0.25 * t;
@@ -492,7 +508,7 @@ fn add_vine(m: &mut Mesh, rng: &mut Rng, top: Vec3, outward: Vec3, along: Vec3, 
             let tip = at + dir * size;
             let mid = at + dir * (size * 0.45);
             let n = (outward + Vec3::new(0.0, 0.4, 0.0)).normalize_or(outward);
-            let c = scale3(mix3([0.14, 0.24, 0.08], [0.24, 0.32, 0.12], rng.next_f32()), rng.range(0.75, 1.2));
+            let c = dry_foliage(rng, 0.45);
             add_quad(m, [at, mid - perp, tip, mid + perp], n, [[0.0, KIND_PLANT]; 4], [sway; 4], c);
         }
         p = next;
@@ -673,6 +689,62 @@ fn build_ruin(cfg: &EnvironmentConfig, r: &Ruin, rng: &mut Rng, solid: &mut Soli
     solid.marks.push(Landmark { at: local(hw * 0.3, rows as f32 * cell + 3.5, 0.0), look: local(0.0, 0.0, 0.0), kind: 3 });
     let tree_h = rows as f32 * cell + rng.range(4.0, 8.0);
     overgrowth::build_tree(cfg, rng, solid, plants, tp.x, tp.z, tree_h);
+}
+
+// ---------------------------------------------------------------------
+//  散布在世界各處的樹：活的樹葉子稀疏、偏卡其／墨綠／枯黃，還有很多光禿禿的枯樹
+//  （避開建築、冷卻塔、洞口、起點、汽車和圍欄）
+// ---------------------------------------------------------------------
+
+fn build_forest(cfg: &EnvironmentConfig, rng: &mut Rng, solid: &mut Solid, plants: &mut Mesh) {
+    let (count, dead_share) = cfg.forest;
+    // 不能長樹的地方：(x, z, 半徑)
+    let mut keep_out: Vec<(f32, f32, f32)> = vec![(0.0, 0.0, 12.0), (cfg.pool_site.0, cfg.pool_site.1, 10.0), (cfg.factory.0, cfg.factory.1, 32.0)];
+    for r in &cfg.ruins {
+        keep_out.push((r.x, r.z, (r.width * r.width + r.depth * r.depth).sqrt() * 0.5 + 5.0));
+    }
+    for &(x, z) in &cfg.towers {
+        keep_out.push((x, z, 40.0));
+    }
+    for &(x, z, _) in &cfg.cars {
+        keep_out.push((x, z, 5.0));
+    }
+    let near_fence = |x: f32, z: f32| {
+        cfg.fences.iter().any(|f| {
+            let (ax, az, bx, bz) = (f.a.0, f.a.1, f.b.0, f.b.1);
+            let (dx, dz) = (bx - ax, bz - az);
+            let t = (((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)).clamp(0.0, 1.0);
+            let (px, pz) = (ax + dx * t, az + dz * t);
+            ((x - px).powi(2) + (z - pz).powi(2)).sqrt() < 4.0
+        })
+    };
+    let mut placed: Vec<(f32, f32)> = Vec::new();
+    let mut tries = 0;
+    while placed.len() < count && tries < count * 60 {
+        tries += 1;
+        let r = rng.range(18.0, 150.0);
+        let a = rng.range(0.0, TAU);
+        let (x, z) = (a.cos() * r, a.sin() * r);
+        // 起點到洞口的那條路上不要有樹：牠飛去冷卻池時是直直飛過去的，不會繞路
+        let (hx, hz) = cfg.pool_site;
+        let t = ((x * hx + z * hz) / (hx * hx + hz * hz)).clamp(0.0, 1.0);
+        let on_path = ((x - hx * t).powi(2) + (z - hz * t).powi(2)).sqrt() < 6.0;
+        if on_path || keep_out.iter().any(|&(kx, kz, kr)| (x - kx).powi(2) + (z - kz).powi(2) < kr * kr) || near_fence(x, z) {
+            continue;
+        }
+        if placed.iter().any(|&(px, pz)| (x - px).powi(2) + (z - pz).powi(2) < 7.0 * 7.0) {
+            continue; // 樹和樹之間至少隔 7 公尺
+        }
+        placed.push((x, z));
+        let height = rng.range(7.0, 15.0);
+        if rng.next_f32() < dead_share {
+            overgrowth::build_tree_kind(cfg, rng, solid, plants, x, z, height, 0.0, 0.0);
+        } else {
+            let leaf = rng.range(0.3, 0.65);
+            let dry = rng.range(0.3, 0.9);
+            overgrowth::build_tree_kind(cfg, rng, solid, plants, x, z, height, leaf, dry);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -1011,6 +1083,7 @@ pub fn build(cfg: &EnvironmentConfig) -> Environment {
         build_fence(cfg, line, &mut rng, &mut structures, &mut fence, &mut signs, &mut plants);
     }
     build_debris(cfg, &mut rng, &mut structures);
+    build_forest(cfg, &mut rng, &mut structures, &mut plants);
     for &(x, z, yaw) in &cfg.cars {
         overgrowth::build_car(cfg, &mut rng, &mut structures, &mut plants, x, z, yaw);
     }

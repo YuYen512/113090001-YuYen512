@@ -5,7 +5,7 @@
 //!   - 藤蔓越長越重，把鐵絲網整段拉倒
 //!   - 汽車沉進土裡、鏽穿、長滿苔蘚，草從車子旁邊冒出來
 
-use super::{add_obox, add_quad, add_vine, axes_yaw_tilt, ground_height, mix3, scale3, value_noise};
+use super::{add_obox, add_quad, add_vine, axes_yaw_tilt, dry_foliage, ground_height, scale3, value_noise};
 use super::{BoxCollider, EnvironmentConfig, Landmark, Shelter, Solid, Surface, KIND_CONCRETE, KIND_METAL, KIND_PLANT};
 use crate::hyphae::Rng;
 use crate::math::Vec3;
@@ -77,7 +77,7 @@ fn add_leaf(m: &mut Mesh, rng: &mut Rng, at: Vec3, dir: Vec3, normal: Vec3, size
     let perp = dir.cross(normal).normalize_or(Vec3::new(1.0, 0.0, 0.0)) * (size * 0.4);
     let tip = at + dir * size;
     let mid = at + dir * (size * 0.45);
-    let c = scale3(mix3([0.13, 0.23, 0.07], [0.23, 0.31, 0.11], rng.next_f32()), rng.range(0.75, 1.2));
+    let c = dry_foliage(rng, 0.5);
     add_quad(m, [at, mid - perp, tip, mid + perp], normal, [[0.0, KIND_PLANT]; 4], [sway; 4], c);
 }
 
@@ -95,7 +95,7 @@ pub(super) fn add_climber(m: &mut Mesh, rng: &mut Rng, a: Vec3, b: Vec3, radius:
     let phase0 = rng.range(0.0, TAU);
     let steps = (len / 0.3).ceil() as usize;
     let reach = rng.range(0.6, 1.0); // 爬到多高
-    let stem_c = [0.16, 0.2, 0.09];
+    let stem_c = [0.2, 0.18, 0.1];
     let point = |t: f32| {
         let ang = phase0 + TAU * turns_per_m * len * t;
         a + d * t + (u * ang.cos() + v * ang.sin()) * radius
@@ -128,7 +128,7 @@ fn add_tuft(m: &mut Mesh, rng: &mut Rng, cfg: &EnvironmentConfig, x: f32, z: f32
         let lean = rng.range(0.0, TAU);
         let tip = base + Vec3::new(lean.cos() * h * 0.25, h, lean.sin() * h * 0.25);
         let n = (side.cross(tip - base).normalize_or(UP) * 0.35 + UP * 0.65).normalize_or(UP);
-        let c = scale3(mix3([0.2, 0.25, 0.09], [0.3, 0.33, 0.13], rng.next_f32()), rng.range(0.8, 1.15));
+        let c = dry_foliage(rng, 0.8);
         let i0 = m.add_vertex_full(base - side, n, [0.0, KIND_PLANT], 0.0, c);
         let i1 = m.add_vertex_full(base + side, n, [0.0, KIND_PLANT], 0.0, c);
         let i2 = m.add_vertex_full(tip, n, [0.0, KIND_PLANT], h * 0.18, scale3(c, 1.25));
@@ -140,10 +140,24 @@ fn add_tuft(m: &mut Mesh, rng: &mut Rng, cfg: &EnvironmentConfig, x: f32, z: f32
 //  樹：從廢墟（沒有屋頂的建築、塌掉的廠房屋頂）裡長出來
 // ---------------------------------------------------------------------
 
-/// 在 (x, z) 長一棵高 height 的樹。樹幹會擋住生物（碰撞），樹冠不會。
+/// 在 (x, z) 長一棵高 height 的樹（從廢墟裡長出來的那幾棵：葉子還算多，但已經偏卡其、墨綠）
 pub(super) fn build_tree(cfg: &EnvironmentConfig, rng: &mut Rng, solid: &mut Solid, plants: &mut Mesh, x: f32, z: f32, height: f32) {
+    build_tree_kind(cfg, rng, solid, plants, x, z, height, 0.75, 0.4);
+}
+
+/// 在 (x, z) 長一棵高 height 的樹。樹幹會擋住生物（碰撞），樹冠不會。
+///   leaf：葉子多少（0 = 枯樹，只剩光禿禿的樹枝；1 = 茂密）
+///   dry：葉子的顏色（0 墨綠 → 1 枯黃，見 dry_foliage）
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_tree_kind(cfg: &EnvironmentConfig, rng: &mut Rng, solid: &mut Solid, plants: &mut Mesh, x: f32, z: f32, height: f32, leaf: f32, dry: f32) {
     let g = ground_height(cfg, x, z);
-    let bark = Surface { color: scale3([0.24, 0.2, 0.16], rng.range(0.85, 1.1)), moss: 0.45, kind: KIND_CONCRETE };
+    let dead = leaf <= 0.01;
+    // 枯樹的樹皮比較灰白、乾裂，沒什麼苔蘚
+    let bark = if dead {
+        Surface { color: scale3([0.3, 0.28, 0.25], rng.range(0.85, 1.1)), moss: 0.1, kind: KIND_CONCRETE }
+    } else {
+        Surface { color: scale3([0.24, 0.2, 0.16], rng.range(0.85, 1.1)), moss: 0.3, kind: KIND_CONCRETE }
+    };
 
     // 樹幹：往上長，微微彎曲，越往上越細
     let segs = 10;
@@ -176,7 +190,7 @@ pub(super) fn build_tree(cfg: &EnvironmentConfig, rng: &mut Rng, solid: &mut Sol
     }
 
     // 樹枝和樹冠：從樹幹上半部往外伸，末端是一團團葉子
-    let leaf_c = mix3([0.1, 0.17, 0.07], [0.16, 0.23, 0.09], rng.next_f32());
+    let leaf_c = dry_foliage(rng, dry);
     let crown_r = 2.0 + height * 0.08;
     let branches = 6 + (rng.next_f32() * 3.0) as usize;
     for k in 0..branches {
@@ -189,22 +203,37 @@ pub(super) fn build_tree(cfg: &EnvironmentConfig, rng: &mut Rng, solid: &mut Sol
         let end = from + dir * len + UP * (len * 0.2);
         let r0 = (base_r * (1.0 - 0.65 * t) * 0.5).max(0.06);
         add_tube(&mut solid.mesh, &[from, mid, end], &[r0, r0 * 0.6, r0 * 0.3], 5, &bark);
-        let r_end = crown_r * rng.range(0.45, 0.7);
+        if dead || rng.next_f32() > leaf {
+            // 枯樹（或這一枝沒有葉子）：分出兩三根細細的小枝，往外、往上岔開
+            for _ in 0..(2 + (rng.next_f32() * 2.0) as usize) {
+                let a2 = ang + rng.range(-0.9, 0.9);
+                let d2 = Vec3::new(a2.cos(), rng.range(0.3, 1.0), a2.sin()).normalize_or(UP);
+                let from2 = mid + (end - mid) * rng.range(0.2, 0.9);
+                let tip2 = from2 + d2 * (len * rng.range(0.3, 0.55));
+                add_tube(&mut solid.mesh, &[from2, tip2], &[r0 * 0.3, r0 * 0.08], 4, &bark);
+            }
+            continue;
+        }
+        let r_end = crown_r * rng.range(0.45, 0.7) * (0.6 + 0.4 * leaf);
         add_blob(plants, rng, end, r_end, 0.12, leaf_c);
         // 躲藏點：葉子團的正下方，被樹冠遮住（天亮時生物會飛來這裡倒掛著睡）
         let hide = end - UP * (r_end * 0.75 + 1.3);
         if hide.y > ground_height(cfg, hide.x, hide.z) + 2.5 {
             solid.shelters.push(Shelter { at: hide, kind: 0 });
         }
-        if rng.next_f32() < 0.6 {
+        if rng.next_f32() < 0.6 * leaf {
             let r_mid = crown_r * rng.range(0.3, 0.45);
             add_blob(plants, rng, mid + UP * 0.5, r_mid, 0.1, leaf_c);
         }
     }
     // 樹頂
-    add_blob(plants, rng, trunk_pt(1.0) + UP * 0.3, crown_r * 0.75, 0.14, leaf_c);
-    // 爬上樹幹的藤
-    add_climber(plants, rng, trunk_pt(0.0), trunk_pt(0.45), base_r * 1.05);
+    if !dead && rng.next_f32() < 0.3 + 0.7 * leaf {
+        add_blob(plants, rng, trunk_pt(1.0) + UP * 0.3, crown_r * 0.75 * (0.6 + 0.4 * leaf), 0.14, leaf_c);
+    }
+    // 爬上樹幹的藤（枯樹比較少）
+    if !dead || rng.next_f32() < 0.3 {
+        add_climber(plants, rng, trunk_pt(0.0), trunk_pt(0.45), base_r * 1.05);
+    }
     // 探索點：樹冠旁邊（生物自己探索時會飛來繞一繞）
     let mid = trunk_pt(0.7);
     let side = Vec3::new(lean.x, 0.0, lean.z).normalize_or(Vec3::new(1.0, 0.0, 0.0));
@@ -281,7 +310,7 @@ pub(super) fn build_car(cfg: &EnvironmentConfig, rng: &mut Rng, solid: &mut Soli
         let side = Vec3::new(rng.range(-1.0, 1.0), 0.0, rng.range(-1.0, 1.0)).normalize_or(Vec3::new(1.0, 0.0, 0.0)) * 0.05;
         let h = rng.range(0.25, 0.55);
         let base = hood + Vec3::new(rng.range(-0.25, 0.25), 0.0, rng.range(-0.25, 0.25));
-        let c = [0.22, 0.26, 0.1];
+        let c = [0.3, 0.27, 0.15];
         let i0 = plants.add_vertex_full(base - side, UP, [0.0, KIND_PLANT], 0.0, c);
         let i1 = plants.add_vertex_full(base + side, UP, [0.0, KIND_PLANT], 0.0, c);
         let i2 = plants.add_vertex_full(base + UP * h, UP, [0.0, KIND_PLANT], h * 0.18, c);

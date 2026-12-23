@@ -933,9 +933,10 @@ void main() {
   }
   if (mossAmt > 0.0) {                    // 苔蘚：朝上的面和牆腳長得比較多
     float mn = noise3(v_wpos * 0.7) * 0.7 + noise3(v_wpos * 3.1) * 0.3;
-    float m = smoothstep(0.55, 0.8, mn + mossAmt * 0.45 + max(N.y, 0.0) * 0.3 - 0.25);
-    vec3 moss = mix(vec3(0.08, 0.13, 0.05), vec3(0.15, 0.2, 0.07), noise3(v_wpos * 5.0));
-    base = mix(base, moss, m * 0.9);
+    float m = smoothstep(0.6, 0.85, mn + mossAmt * 0.4 + max(N.y, 0.0) * 0.25 - 0.25);
+    // 苔蘚：偏暗的橄欖褐色（使用者：整體不要這麼綠，要有點枯萎的感覺）
+    vec3 moss = mix(vec3(0.11, 0.12, 0.06), vec3(0.19, 0.18, 0.1), noise3(v_wpos * 5.0));
+    base = mix(base, moss, m * 0.75);
   }
   o = vec4(fogged(lit(N, base)), 1.0);
 }`;
@@ -1145,7 +1146,7 @@ const clockEl = document.getElementById('clock');
 const fungusEl = document.getElementById('fungusCount');
 const offspringEl = document.getElementById('offspring');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-20';
+const VIEWER_VERSION = '20261224-21';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
@@ -1239,6 +1240,37 @@ if (COL) {
   }
 }
 
+// 碰撞的分格表：把碰撞方塊依照 x、z 位置放進 8 公尺一格的格子。
+// 生物、鏡頭、幼體只要檢查附近幾格裡的方塊，不用每次把全部方塊都檢查一遍（之後建築、樹變多也不會卡）
+const COL_CELL = 8;
+const colGrid = new Map();
+let colStamp = 0;
+if (COL) {
+  COL.boxes.forEach((b) => {
+    b.stamp = 0;
+    const x0 = Math.floor((b.c[0] - b.r) / COL_CELL), x1 = Math.floor((b.c[0] + b.r) / COL_CELL);
+    const z0 = Math.floor((b.c[2] - b.r) / COL_CELL), z1 = Math.floor((b.c[2] + b.r) / COL_CELL);
+    for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) {
+      const key = i * 4096 + j;
+      let cell = colGrid.get(key);
+      if (!cell) colGrid.set(key, (cell = []));
+      cell.push(b);
+    }
+  });
+}
+// x、z 在這個範圍裡的格子中所有的方塊（每個方塊只會出現一次）
+function boxesNear(xa, xb, za, zb) {
+  const out = [];
+  if (!COL) return out;
+  colStamp++;
+  const x0 = Math.floor(xa / COL_CELL), x1 = Math.floor(xb / COL_CELL), z0 = Math.floor(za / COL_CELL), z1 = Math.floor(zb / COL_CELL);
+  for (let i = x0; i <= x1; i++) for (let j = z0; j <= z1; j++) {
+    const cell = colGrid.get(i * 4096 + j);
+    if (cell) for (const b of cell) if (b.stamp !== colStamp) { b.stamp = colStamp; out.push(b); }
+  }
+  return out;
+}
+
 const GROUND = ENV ? {
   pos: ENV.parts.find((p) => p.name === 'ground').mesh.positions,
   n: ENV.params.ground_grid,
@@ -1278,8 +1310,9 @@ const SHELL_HALF = 0.6;   // 冷卻塔殼的半厚度
 function resolveCollisions(p, radius) {
   const normals = [];
   if (COL) {
+    const near = boxesNear(p[0] - radius - 1, p[0] + radius + 1, p[2] - radius - 1, p[2] + radius + 1);
     for (let iter = 0; iter < 2; iter++) {
-      for (const b of COL.boxes) {
+      for (const b of near) {
         const dx = p[0] - b.c[0], dy = p[1] - b.c[1], dz = p[2] - b.c[2];
         const lim = b.r + radius;
         if (dx * dx + dy * dy + dz * dz > lim * lim) continue;
@@ -2450,7 +2483,8 @@ function route(goal, p = flight.pos) {
   const nearHole = Math.hypot(p[0] - hc[0], p[2] - hc[1]) < 1.8;
   const inShaft = inHoleXZ(p[0], p[2]) && p[1] < POOL.surface_y + 1.5 && p[1] > POOL.ceiling_y - 1.5;
   const pIn = inChamber(p), gIn = inChamber(goal);
-  if (gIn && !pIn) return inShaft || nearHole ? [hc[0], POOL.floor_y + 4, hc[1]] : [hc[0], POOL.surface_y + 3, hc[1]];
+  // 從地面上飛去洞口：先在比較高的地方（地面上 6 公尺）飛到洞口正上方，再往下降（太低會撞到倒下的鐵絲網、瓦礫）
+  if (gIn && !pIn) return inShaft || nearHole ? [hc[0], POOL.floor_y + 4, hc[1]] : [hc[0], POOL.surface_y + 6, hc[1]];
   if (!gIn && (pIn || inShaft)) return nearHole ? [hc[0], POOL.surface_y + 3.5, hc[1]] : [hc[0], POOL.ceiling_y - 2.5, hc[1]];
   return goal;
 }
@@ -3049,7 +3083,9 @@ const CAM_MIN = 0.15;       // 鏡頭最近可以靠到多近（碰撞優先：�
 function rayClearance(o, dir, want, forCamera = false) {
   let best = want;
   if (COL) {
-    for (const b of COL.boxes) {
+    const ex = o[0] + dir[0] * best, ez = o[2] + dir[2] * best, m = CAM_MARGIN + 0.5;
+    const near = boxesNear(Math.min(o[0], ex) - m, Math.max(o[0], ex) + m, Math.min(o[2], ez) - m, Math.max(o[2], ez) + m);
+    for (const b of near) {
       if (forCamera && b.cameraIgnores) continue;
       // 先粗略排除：方塊離這條線太遠就不用細算
       const cx = b.c[0] - o[0], cy = b.c[1] - o[1], cz = b.c[2] - o[2];

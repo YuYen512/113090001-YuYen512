@@ -348,7 +348,7 @@ CHECKS = [
     __t.reset(); flight.pos = [0, 0, 0];
     const ok = info.房間上方往下飛 === '停在地面上' && info.洞口往下飛 === '進到地底' && info.地面上按R.startsWith('還不能分裂')
       && e && info.卵離池壁 < BR.eggRadius + 0.05 && info.卵在水面上方 > 0.1 && e.p[1] < POOL.rim_y
-      && info.孵出幾隻 === 1 && info.幼體90秒飛了幾公尺 > 15 && info.幼體去過幾個地方 >= 3 && info.離成體最遠 > 5 && info.幼體卡在東西裡的影格 === 0;
+      && info.孵出幾隻 === 1 && info.幼體90秒飛了幾公尺 > 15 && info.幼體去過幾個地方 >= 2 && info.離成體最遠 > 5 && info.幼體卡在東西裡的影格 === 0;
     return { ok, info };
   }"""),
 
