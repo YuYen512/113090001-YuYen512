@@ -183,16 +183,19 @@ const CONFIG = {
     hearDistance: 4,           // 在這個距離內聽到的是正常音量，越遠越小聲
     caveEcho: 0.55,            // 在地底時的回音有多大（地面上只有一點點）
     // 環境音（使用者選的三種：風聲、廢墟的嘎吱聲、地底滴水聲）。音量都是 0～1，0 = 不要
-    wind: 0.25,                // 風聲大小（原本 0.5 一直吹，使用者覺得太大、太頻繁 → 調小，改成偶爾吹一陣）
+    wind: 0.15,                // 風聲大小（0.5 一直吹 → 使用者覺得太大、太頻繁 → 0.25 偶爾吹一陣 → 換成參考錄音的亮一點的音色，同樣數字聽起來比較大，再調成 0.15）
     windEvery: [25, 50],       // 隔幾秒吹一陣風（從上一陣結束算起）
     windLen: [5, 9],           // 一陣風吹幾秒：慢慢變大、再慢慢停掉
     windHigh: 2.0,             // 飛到最高時，風聲是地面附近的幾倍大
-    windTone: 360,             // 風的音色（Hz）：越小越低沉，越大越像「咻」
+    windTone: 2000,            // 風的音色（Hz）：留到多高的頻率。參考錄音「吹きすさぶ」150～2000 Hz 差不多一樣強、再往上越來越弱（第一版只集中在 360 Hz，太悶）
     leaves: 0.28,              // 樹葉的沙沙聲（原本 0.35）：跟著風一起，有風才響；聲音從最近的那棵大樹傳來（越近越大聲）
     creak: 0,                  // 廢墟嘎吱聲（門被推開的「咿——」）。使用者覺得有點可怕，先關掉；想加回來改成 0.35
     creakEvery: [12, 30],      // 隔幾秒嘎吱一次（風大的時候比較快）
     drip: 0.2,                 // 地底滴水聲：水滴落進冷卻池
-    dripEvery: [0.6, 2.4],     // 隔幾秒滴一滴
+    dripEvery: [1.6, 2.4],     // 隔幾秒滴一滴（參考錄音「水が滴る音」大約每 2 秒一滴）
+    rumble: 0.08,               // 背景的低沉轟鳴（參考「外気」「ゴゴゴ激しい地鳴り音」）：一直都在、很小聲
+    rumbleCave: 1.7,           // 地底的轟鳴是地面的幾倍，而且比較粗（像地鳴り的「ゴゴゴ」）
+    groundLeaves: 0.12,        // 地上的落葉＋草叢聲（參考「木枯らし」「草むらガサゴソ」）：跟著風一起，飛得越低越清楚
     water: 0.25,               // 地底很輕的水波聲
   },
 
@@ -1570,7 +1573,7 @@ function fillEggs(corePos) {
 // ---------------------------------------------------------------------
 const SND = CONFIG.sound;
 const sound = { ctx: null, on: false, master: null, echo: null, echoSend: null, noise: null, nextCall: 0, amb: null,
-                stats: { hums: 0, calls: 0, replies: 0, flaps: 0, creaks: 0, drips: 0, wind: 0, leaves: 0 } };
+                stats: { hums: 0, calls: 0, replies: 0, flaps: 0, creaks: 0, drips: 0, wind: 0, leaves: 0, groundLeaves: 0, rumble: 0 } };
 
 // 洞穴回音：用一段慢慢變小的雜訊當作「房間的回音樣本」
 function makeEcho(ctx, seconds) {
@@ -1798,17 +1801,44 @@ function rustleBuffer(ctx, seconds) {
   return buf;
 }
 
+// 地上的落葉＋草叢（參考錄音「木枯らし_風に吹かれる落ち葉」「草むらガサゴソ」）：
+//   落葉：聲音很亮（4000 Hz 以上最多，1000～4000 Hz 也有一些），每秒大約 7 下乾乾脆脆的「喀沙」，被風吹著在地上滾
+//   草叢：一次大約 1 秒、柔柔的「沙——」，偶爾出現
+//   兩種混在一起，底下再墊一層很輕的沙聲
+function groundRustleBuffer(ctx, seconds) {
+  const sr = ctx.sampleRate, n = Math.floor(sr * seconds);
+  const buf = ctx.createBuffer(2, n, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch), env = new Float32Array(n).fill(0.12);
+    // 落葉：每秒約 7 下、每下 0.01～0.03 秒，很快消失
+    for (let k = 0; k < seconds * 7; k++) {
+      const at = Math.floor(Math.random() * n), len = Math.floor(sr * (0.01 + Math.random() * 0.02)), amp = 0.3 + Math.random() * 0.6;
+      for (let i = 0; i < len; i++) env[(at + i) % n] += amp * Math.exp(-5 * i / len);
+    }
+    // 草叢：每 1.5～3 秒一次、每次 0.6～1.1 秒，慢慢起來再慢慢消失
+    for (let t = Math.random(); t < seconds; t += 1.5 + Math.random() * 1.5) {
+      const at = Math.floor(t * sr), len = Math.floor(sr * (0.6 + Math.random() * 0.5)), amp = 0.25 + Math.random() * 0.25;
+      for (let i = 0; i < len; i++) env[(at + i) % n] += amp * Math.sin(Math.PI * i / len);
+    }
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.min(1.1, env[i]);
+  }
+  return buf;
+}
+
 // 打開聲音時，把一直在播的幾條「環境聲線」接好：風、地底水波。音量先是 0，由 updateAmbient 每一格慢慢調
 function startAmbient(ctx, graph) {
-  const wind = loopNoise(ctx, 6, true);
-  const windTone = ctx.createBiquadFilter();             // 只留下一段頻率 → 聽起來像風，不像雜訊
-  windTone.type = 'bandpass';
+  const wind = loopNoise(ctx, 6, false);
+  const windLow = ctx.createBiquadFilter();              // 拿掉 150 Hz 以下（參考錄音的風幾乎沒有這麼低的聲音）
+  windLow.type = 'highpass';
+  windLow.frequency.value = 150;
+  const windTone = ctx.createBiquadFilter();             // 2000 Hz 以上慢慢變弱 → 跟參考錄音的風一樣
+  windTone.type = 'lowpass';
   windTone.frequency.value = SND.windTone;
   windTone.Q.value = 0.7;
   const windGain = ctx.createGain();
   windGain.gain.value = 0;
   const windPan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;   // 風會慢慢從左邊飄到右邊
-  wind.connect(windTone).connect(windGain);
+  wind.connect(windLow).connect(windTone).connect(windGain);
   if (windPan) windGain.connect(windPan).connect(graph.master); else windGain.connect(graph.master);
   wind.start();
 
@@ -1832,6 +1862,38 @@ function startAmbient(ctx, graph) {
   leafOut.connect(graph.master);
   leaf.start();
 
+  // 地上的落葉＋草叢：只留亮亮的高頻（參考錄音大多在 4000 Hz 以上）
+  const ground = ctx.createBufferSource();
+  ground.buffer = groundRustleBuffer(ctx, 10);
+  ground.loop = true;
+  const groundLow = ctx.createBiquadFilter();
+  groundLow.type = 'highpass'; groundLow.frequency.value = 1100;   // 參考錄音 1000～4000 Hz 也有不少，太高會只剩「嘶」
+  const groundTop = ctx.createBiquadFilter();
+  groundTop.type = 'lowpass'; groundTop.frequency.value = 11000;
+  const groundGain = ctx.createGain();
+  groundGain.gain.value = 0;
+  ground.connect(groundLow).connect(groundTop).connect(groundGain).connect(graph.master);
+  ground.start();
+
+  // 背景的低沉轟鳴：很低的雜訊（參考錄音最強在 80～100 Hz），再加一點每秒 24 次的粗粗抖動（地鳴り的「ゴゴゴ」）
+  const bed = loopNoise(ctx, 7, true);
+  const bedLow = ctx.createBiquadFilter();
+  bedLow.type = 'highpass'; bedLow.frequency.value = 45;
+  const bedTop = ctx.createBiquadFilter();
+  bedTop.type = 'lowpass'; bedTop.frequency.value = 260;
+  const rough = ctx.createGain();                         // 這個音量會被下面的抖動推上推下
+  rough.gain.value = 1;
+  const shake = ctx.createOscillator();
+  shake.frequency.value = 24;
+  const shakeDepth = ctx.createGain();
+  shakeDepth.gain.value = 0;
+  shake.connect(shakeDepth).connect(rough.gain);
+  shake.start();
+  const bedGain = ctx.createGain();
+  bedGain.gain.value = 0;
+  bed.connect(bedLow).connect(bedTop).connect(rough).connect(bedGain).connect(graph.master);
+  bed.start();
+
   const water = loopNoise(ctx, 5, false);
   const waterTone = ctx.createBiquadFilter();            // 很悶的低頻 → 遠遠的水波聲
   waterTone.type = 'lowpass';
@@ -1841,7 +1903,7 @@ function startAmbient(ctx, graph) {
   water.connect(waterTone).connect(waterGain).connect(graph.master);
   waterGain.connect(graph.echoSend);
   water.start();
-  return { windTone, windGain, windPan, waterGain, leafGain, leafPan };
+  return { windTone, windGain, windPan, waterGain, leafGain, leafPan, groundGain, bedGain, bedLow, shakeDepth };
 }
 
 // 放到 3D 位置上（和叫聲一樣：越近越大聲、聽得出左右）
@@ -1909,26 +1971,52 @@ function playCreak(pos, gust) {
   }
 }
 
-// 滴水：一個很短的高音，音高「往上滑」（水滴掉進水裡那一聲「咚」其實是小氣泡在響）
+// 滴水（照參考錄音「水が滴る音」調整）：
+//   第一版：音高往上滑 → 跟真的不一樣。參考錄音的水滴音高大約 700 或 1200 Hz、稍微往下（或幾乎不變），0.05 秒內就消失
+//   落下的瞬間有一下很短很亮的「啪」（4000 Hz 以上），後面 0.15～0.25 秒還會跟著 1～2 滴很小的（濺起來的小水滴）
+function dripSound(ctx, t, f, vol, pos, click) {
+  const o = ctx.createOscillator();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(f, t);
+  o.frequency.exponentialRampToValueAtTime(f * 0.87, t + 0.06);
+  const env = ctx.createGain();
+  env.gain.setValueAtTime(0, t);
+  env.gain.linearRampToValueAtTime(vol, t + 0.002);
+  env.gain.setTargetAtTime(0, t + 0.004, 0.018);
+  o.connect(env);
+  o.start(t);
+  o.stop(t + 0.25);
+  if (click) {                                            // 落下瞬間的「啪」：一小段雜訊，只留很高的頻率
+    const n = ctx.createBufferSource();
+    n.buffer = sound.noise;
+    const hp = ctx.createBiquadFilter();
+    hp.type = 'highpass'; hp.frequency.value = 4000;
+    const ce = ctx.createGain();
+    ce.gain.setValueAtTime(vol * 1.8, t);
+    ce.gain.setTargetAtTime(0, t + 0.001, 0.005);
+    n.connect(hp).connect(ce);
+    n.start(t, Math.random() * 0.5, 0.05);
+    const pc = placeAt(ctx, ce, pos, 5);
+    pc.connect(sound.master);
+    pc.connect(sound.echoSend);
+  }
+  const placed = placeAt(ctx, env, pos, 5);
+  placed.connect(sound.master);
+  placed.connect(sound.echoSend);                         // 地底回音很大，滴答聲會在洞裡迴盪
+}
+
 function playDrip(pos) {
   sound.stats.drips++;
   if (!sound.on || SND.drip <= 0) return;
   const ctx = sound.ctx, t = ctx.currentTime + 0.01;
-  const f = 650 + Math.random() * 700;
-  const o = ctx.createOscillator();
-  o.type = 'sine';
-  o.frequency.setValueAtTime(f, t);
-  o.frequency.exponentialRampToValueAtTime(f * (1.8 + Math.random() * 0.8), t + 0.06);
-  const env = ctx.createGain();
-  const vol = SND.drip * (0.5 + 0.5 * Math.random());
-  env.gain.setValueAtTime(0, t);
-  env.gain.linearRampToValueAtTime(vol, t + 0.004);
-  env.gain.setTargetAtTime(0, t + 0.01, 0.035);
-  const placed = placeAt(ctx, o.connect(env), pos, 5);
-  placed.connect(sound.master);
-  placed.connect(sound.echoSend);                         // 地底回音很大，滴答聲會在洞裡迴盪
-  o.start(t);
-  o.stop(t + 0.3);
+  const f = Math.random() < 0.35 ? 700 + Math.random() * 80 : 1100 + Math.random() * 250;
+  const vol = SND.drip * (0.6 + 0.4 * Math.random());
+  dripSound(ctx, t, f, vol, pos, true);
+  let after = t;
+  for (let k = 0, m = 1 + Math.floor(Math.random() * 2); k < m; k++) {   // 跟著的小水滴
+    after += 0.15 + Math.random() * 0.1;
+    dripSound(ctx, after, f * (0.97 + Math.random() * 0.06), vol * 0.12, pos, false);
+  }
 }
 
 // 每一格都會呼叫：決定風多大、什麼時候嘎吱、什麼時候滴水。聲音關著的時候也照樣算（只是不出聲），方便檢查
@@ -1952,6 +2040,12 @@ function updateAmbient(dt) {
   // 樹葉：有風才響（和風一起變大變小），地底沒有
   const leaves = under ? 0 : SND.leaves * gust;
   sound.stats.leaves = leaves;
+  // 地上的落葉＋草叢：也跟著風；離地面越近越清楚（飛高了就聽不太到）
+  const groundLeaves = under ? 0 : SND.groundLeaves * gust * (1 - 0.85 * height);
+  sound.stats.groundLeaves = groundLeaves;
+  // 背景轟鳴：一直都在；地底比較大聲、比較粗
+  const rumble = SND.rumble * (under ? SND.rumbleCave : 1) * (0.92 + 0.08 * Math.sin(c * 8.6));
+  sound.stats.rumble = rumble;
   let tree = null, td = Infinity;
   for (const m of LANDMARKS) if (m.kind === 0) { const d = Math.hypot(m.look[0] - flight.pos[0], m.look[2] - flight.pos[2]); if (d < td) { td = d; tree = m.look; } }
   // 嘎吱：只在地面上；風越大越快來下一聲
@@ -1975,6 +2069,10 @@ function updateAmbient(dt) {
   A.windTone.frequency.setTargetAtTime(SND.windTone * (0.8 + 0.5 * gust), now, 0.8);
   if (A.windPan) A.windPan.pan.setTargetAtTime(0.45 * Math.sin(c * 0.05), now, 1);
   A.leafGain.gain.setTargetAtTime(leaves, now, 0.5);
+  A.groundGain.gain.setTargetAtTime(groundLeaves, now, 0.4);
+  A.bedGain.gain.setTargetAtTime(rumble, now, 1.2);
+  A.shakeDepth.gain.setTargetAtTime(under ? 0.45 : 0.12, now, 1.2);
+  A.bedLow.frequency.setTargetAtTime(under ? 70 : 45, now, 1.2);   // 地底：參考的地鳴り集中在 60～250 Hz，更低的拿掉一些
   if (A.leafPan && tree) {
     if (A.leafPan.positionX) { A.leafPan.positionX.value = tree[0]; A.leafPan.positionY.value = tree[1]; A.leafPan.positionZ.value = tree[2]; }
     else A.leafPan.setPosition(...tree);
