@@ -323,12 +323,27 @@ uniform vec4 u_body;                 // (半長, 最粗半徑, 尾巴收尖, 正
 uniform float u_bodyFlat, u_tailLift, u_wrapFrom, u_wrapTo, u_wingSpan, u_wrapGap, u_wrapAngle;
 // 尾巴觸手的飄動：(波動相位, 波動幅度, 轉彎甩動, 下垂量)
 uniform vec4 u_tendril;
-// 分光時尾巴伸過去：末端要多移動多少（身體自己的座標），越往末端彎得越多
+// 分光時尾巴伸過去：末端要多移動多少（身體自己的座標），越往末端彎得越多（只用來補最後一點點距離）
 uniform vec3 u_reach;
+// 分光時尾巴捲起來：(總共彎幾度[弧度], 往哪個方向彎[弧度，身體的左右/上下平面], 尾巴長度, 伸長幾倍[0 = 不捲])。
+// 尾巴是柔軟的：整條均勻地伸長一點再捲過去（不是只把末端拉過去，那樣中間會變成一條硬硬的直線）
+// 像真的捲起來一樣，從根部到末端畫出一道平順的弧（不是把末端直直拉過去）
+uniform vec4 u_curl; uniform vec3 u_curlRoot;
 out vec3 v_wpos; out vec3 v_nrm; out vec2 v_uv; out vec3 v_lpos;
 
 // 觸手上一點的飄動（JS 的 tendrilWorld 用同一個公式算孢子囊的位置）
 //   t = 在觸手上的位置（0 根部 → 1 末端），idx = 第幾條
+// 把尾巴上的一點沿著「固定彎曲度的弧」捲起來（尾巴原本沿著 -z 往後伸）
+vec3 curlTail(vec3 p) {
+  vec3 o = p - u_curlRoot;
+  float d0 = max(-o.z, 0.0);
+  vec3 resid = o - vec3(0.0, 0.0, -d0);
+  float d = d0 * u_curl.w;                       // 整條均勻伸長
+  float k = u_curl.x / (u_curl.z * u_curl.w);
+  vec2 dir = vec2(cos(u_curl.y), sin(u_curl.y));
+  vec3 bent = abs(k) < 1e-3 ? vec3(0.0, 0.0, -d) : vec3(dir * (1.0 - cos(k * d)) / k, -sin(k * d) / k);
+  return u_curlRoot + bent + resid;
+}
 vec3 tendrilWave(float t, float idx) {
   float ph = u_tendril.x - t * 3.0 + idx * 1.7;
   float amp = u_tendril.y * t * t;
@@ -362,7 +377,9 @@ void main() {
     p.y += u_lift * a_w;
   } else if (u_mat == 5) {          // 尾巴觸手：根部跟著尾巴擺，越往末端飄得越多
     float t = fract(a_uv.y);
-    p += vec3(u_sway, u_lift, 0.0) * a_w + tendrilWave(t, floor(a_uv.y)) + u_reach * (t * t * (3.0 - 2.0 * t));
+    p += vec3(u_sway, u_lift, 0.0) * a_w + tendrilWave(t, floor(a_uv.y));
+    if (u_curl.w > 0.0) p = curlTail(p);
+    p += u_reach * (t * t * (3.0 - 2.0 * t));
   } else if (u_mat == 1 || u_mat == 4) {   // 翅膀與翅膀上的光點：翅尖因慣性彎曲
     p.y += u_bend * a_w * a_w;
   }
@@ -1518,12 +1535,15 @@ function updateYoung(dt) {
       y.timer = (y.timer || 0) + dt;
       // 被呼喚了：回應完飛回成體身邊（come），到了就繞著成體飛一下（circle），再自己散開
       if (y.comeAt && breedClock >= y.comeAt) { y.comeAt = 0; y.state = 'come'; y.timer = 0; y.orbitA = Math.atan2(y.pos[0] - flight.pos[0], y.pos[2] - flight.pos[2]); }
-      if (y.sharing) {                                   // 分光中：成體在前，幼體在成體的右後方或左後方，頭稍微往外轉、尾巴朝向成體的尾巴 → 兩條尾巴的末端本來就很近
-        // （使用者：並排不太合理；成體在幼體斜前方，尾巴比較好碰在一起。位置是實際算過的：這樣兩個末端只差約 0.8 公尺）
+      if (y.sharing) {                                   // 分光中：幼體躲到成體的翅膀下面、稍微偏後，像依偎在成體旁邊被保護著
+        // （使用者：再靠近一點，在翅膀下面、後面一點；成體把尾巴柔軟地捲過去碰幼體的尾巴。位置用程式算過：
+        //  側邊 0.7、往後 0.7、往下 0.3 公尺，頭朝同一個方向（稍微往外 10 度）→ 成體的尾巴捲約 100 度、伸長約 1.3 倍就碰得到，
+        //  兩隻的身體中心只差約 1 公尺，像依偎在翅膀根部下面）
         const side = Math.sin(y.orbitA - flight.heading) >= 0 ? 1 : -1;
         const right = [Math.cos(flight.heading), 0, -Math.sin(flight.heading)], back = [-Math.sin(flight.heading), 0, -Math.cos(flight.heading)];
-        const target = [flight.pos[0] + right[0] * side * 1.0 + back[0] * 1.8, flight.pos[1] + 0.1, flight.pos[2] + right[2] * side * 1.0 + back[2] * 1.8];
-        const faceTo = flight.heading + side * deg(40);  // 頭往外轉約 40 度（尾巴就轉向成體那邊）
+        const target = [flight.pos[0] + right[0] * side * 0.7 + back[0] * 0.7, flight.pos[1] - 0.3, flight.pos[2] + right[2] * side * 0.7 + back[2] * 0.7];
+        const faceTo = flight.heading + side * deg(10);  // 頭朝同一個方向（稍微往外一點點）
+        y.nestGap = Math.hypot(...sub(target, y.pos)) + Math.abs(Math.atan2(Math.sin(faceTo - y.heading), Math.cos(faceTo - y.heading)));   // 還差多少才待好
         // 分光時不用自己找路：直接平順地滑到位置、轉好方向（不然轉向和對齊會互相拉扯）
         for (let k = 0; k < 3; k++) y.pos[k] += (target[k] - y.pos[k]) * Math.min(1, dt * 1.8);
         y.heading += Math.atan2(Math.sin(faceTo - y.heading), Math.cos(faceTo - y.heading)) * Math.min(1, dt * 2.5);
@@ -1571,7 +1591,7 @@ function updateYoung(dt) {
       const d = sub(y.pos, c), L = Math.hypot(...d);
       if (L < minD && L > 1e-4) for (let k = 0; k < 3; k++) y.pos[k] = c[k] + d[k] / L * minD;
     };
-    keepOff(flight.pos, 1.6 + r);
+    keepOff(flight.pos, y.sharing ? 0.95 : 1.6 + r);          // 分光時可以依偎得比較近
     for (const o of young) if (o !== y) keepOff(o.pos, (o.scale + y.scale) * 0.95);
     resolveCollisions(y.pos, r);
     y.pos[1] = Math.max(y.pos[1], groundHeightAt(y.pos[0], y.pos[2], y.pos[1]) + r + 0.15);
@@ -1592,8 +1612,8 @@ function toLocalDir(M, d) {
 }
 function updateShare(dt, pose) {
   const S = shareFx, T = BR.shareTimes;
-  S.adultFlick = 0; S.reach = null; S.band = null;
-  for (const y of young) { y.reach = null; y.shareBand = null; y.shareFlick = Math.max(0, (y.shareFlick || 0) - dt * 3); }
+  S.adultFlick = 0; S.reach = null; S.curl = null; S.band = null;
+  for (const y of young) { y.reach = null; y.curl = null; y.shareBand = null; y.shareFlick = Math.max(0, (y.shareFlick || 0) - dt * 3); }
   if (S.y && !young.includes(S.y)) S.y = null;
   if (!S.y) { S.queue = S.queue.filter((y) => young.includes(y)); if (!S.queue.length || sleepBlend > 0.5) return; S.y = S.queue.shift(); S.t = 0; }
   const y = S.y;
@@ -1609,10 +1629,28 @@ function updateShare(dt, pose) {
   const mid = [(ta[0] + tb[0]) / 2, (ta[1] + tb[1]) / 2, (ta[2] + tb[2]) / 2];
   const ext = seg === 0 ? smooth(u) : seg === T.length - 1 ? 1 - smooth(u) : 1;
   const gap = Math.hypot(...sub(tb, ta));
-  if (gap < 3.2) {                                                     // 夠近才伸（太遠就等幼體再靠過來）
-    S.reach = toLocalDir(pose.world[0], sub(mid, ta).map((v) => v * ext));
-    y.reach = toLocalDir(yp.world[0], sub(mid, tb).map((v) => v * ext));
+  if (gap < 2.2) {                                                     // 夠近才伸（太遠就等幼體再靠過來）
+    // 碰面的點：靠幼體那邊（成體把尾巴捲過去，幼體的尾巴只稍微迎過來）
+    const meet = [tb[0] + (ta[0] - tb[0]) * 0.3, tb[1] + (ta[1] - tb[1]) * 0.3, tb[2] + (ta[2] - tb[2]) * 0.3];
+    // 先用「捲起來」讓末端轉到那個方向（柔軟的弧），剩下一點點距離再用小小的拉伸補上
+    const aim = (P, curlObj) => {
+      const q = toLocalPoint(P.world[0], meet);
+      // 多算兩輪：尾巴本來會往下垂、會飄，捲完還差一點；把差的那段加回目標再捲一次，盡量都靠「捲」碰到
+      let aimAt = q, tipNow;
+      for (let it = 0; it < 3; it++) {
+        curlObj.curl = curlToward(aimAt, ext);
+        tipNow = toLocalPoint(P.world[0], tendrilWorld(0, Object.assign({}, P, { curl: curlObj.curl, reach: null })));
+        if (ext < 0.999) break;
+        aimAt = aimAt.map((v, j) => v + (q[j] - tipNow[j]));
+      }
+      const k = BULB_T * BULB_T * (3 - 2 * BULB_T);
+      return sub(q, tipNow).map((v) => v * ext / k);
+    };
+    const A = {}, Y = {};
+    S.reach = aim(pose, A); S.curl = A.curl;
+    y.reach = aim(yp, Y); y.curl = Y.curl;
   } else if (seg > 0) { S.t = Math.min(S.t, ends[0] - 0.01); }        // 還沒碰到就先別開始分
+  if (seg < T.length - 1 && (y.nestGap === undefined || y.nestGap > 0.15)) { S.t = 0; S.reach = null; S.curl = null; y.reach = null; y.curl = null; }   // 幼體還沒在翅膀下面待好：尾巴先不動，等牠待好再慢慢捲過去
   if (seg === 1) S.adultFlick = 0.7 * (0.5 + 0.5 * Math.sin(S.t * 45));  // 成體快速閃動
   if (seg === 2) S.band = [u, 1];                                       // 光從成體的尾巴根部流到末端
   if (seg === 3) y.shareBand = [1 - u, 1];                              // 再從幼體的尾巴末端流回幼體身上
@@ -1630,7 +1668,7 @@ function youngPose(pose, y) {
     glowScale: pose.glowScale * BR.youngGlow,
     coreI: (pose.coreI - (pose.shareFlick || 0)) * lerp(0.6, 1, BR.youngGlow) + (y.replyGlow || 0) * 0.8 + (y.shareFlick || 0),   // 回應叫聲時亮一下；分到光時快速閃動
     tendril: [pose.tendril[0], pose.tendril[1], pose.tendril[2], pose.tendril[3] * y.scale],
-    reach: y.reach || null, share: y.shareBand || null,
+    reach: y.reach || null, curl: y.curl || null, share: y.shareBand || null,
   });
 }
 
@@ -2640,6 +2678,7 @@ function updateStamina(dt) {
 let phase = 0;
 let breathePhase = 0;
 let tendrilPhase = 0;
+let shareCalm = 0;                 // 分光時翅膀拍得輕一點（0 → 1）
 const wingFold = { r: 0, l: 0 };   // 兩邊翅膀現在往後收了幾度（弧度）
 
 // 翅膀收到 angle（弧度）時，翅膀會不會碰到東西：從翅根往翅尖、前緣中段、後緣中段各射一條線
@@ -2743,8 +2782,11 @@ function animate(t, dt) {
       wingFold[key] += (target - wingFold[key]) * ease(rate, dt);
     }
   }
-  const flapR = flapDeg * (1 - WF.flapReduce * wingFold.r / deg(WF.maxDeg));
-  const flapL = flapDeg * (1 - WF.flapReduce * wingFold.l / deg(WF.maxDeg));
+  // 分光時翅膀拍得輕一點：幼體依偎在翅膀下面，像被護著
+  shareCalm += ((shareFx.y ? 1 : 0) - shareCalm) * ease(2, dt);
+  const calm = 1 - 0.65 * shareCalm;
+  const flapR = flapDeg * calm * (1 - WF.flapReduce * wingFold.r / deg(WF.maxDeg));
+  const flapL = flapDeg * calm * (1 - WF.flapReduce * wingFold.l / deg(WF.maxDeg));
   const local = {
     root: root,
     core: Mat.mul(Mat.translate(...DATA.bones[boneIndex.core].pivot), Mat.scale(coreScale)),
@@ -2793,6 +2835,25 @@ const spores = [];
 // 觸手末端孢子囊現在的位置：和著色器 tendrilWave 用同一個公式，孢子才會從看得到的孢子囊灑出來
 const TIPS = DATA.tendril_tips || [];
 const BULB_T = 0.93;
+// 尾巴根部（身體自己的座標；從 Rust 產生的觸手網格量出來的）和捲曲的公式（跟著色器 curlTail 一樣）
+const TAIL_ROOT = [0, 0.0753, -0.97];
+const TAIL_LEN = 0.73;
+function curlLocal(p, curl) {
+  const o = sub(p, TAIL_ROOT), d0 = Math.max(-o[2], 0), resid = [o[0], o[1], 0], d = d0 * curl[3];
+  const k = curl[0] / (curl[2] * curl[3]), dx = Math.cos(curl[1]), dy = Math.sin(curl[1]);
+  const bent = Math.abs(k) < 1e-3 ? [0, 0, -d] : [dx * (1 - Math.cos(k * d)) / k, dy * (1 - Math.cos(k * d)) / k, -Math.sin(k * d) / k];
+  return [TAIL_ROOT[0] + bent[0] + resid[0], TAIL_ROOT[1] + bent[1] + resid[1], TAIL_ROOT[2] + bent[2] + resid[2]];
+}
+// 要讓尾巴末端捲到某一點（身體座標）：算出要彎幾度、往哪個方向彎
+function curlToward(q, amount) {
+  const o = sub(q, TAIL_ROOT), a = Math.hypot(o[0], o[1]), b = -o[2], dist = Math.hypot(a, b);
+  const th = Math.min(3.0, 2 * Math.atan2(a, b));                     // 弦的方向 = 彎了一半的角度
+  // 這樣彎的時候，末端離根部多遠（弦長）；不夠的話整條伸長一點（最多 1.8 倍）
+  const chord = th < 1e-3 ? TAIL_LEN * 0.93 : 2 * TAIL_LEN * 0.93 * Math.sin(th / 2) / th;
+  const ext = Math.min(1.8, Math.max(1, dist / chord));
+  return [th * amount, Math.atan2(o[1], o[0]), TAIL_LEN, lerp(1, ext, amount)];
+}
+const toLocalPoint = (M, P) => toLocalDir(M, [P[0] - M[12], P[1] - M[13], P[2] - M[14]]);
 function tendrilWorld(i, pose) {
   const [ph, amp, lag, droop] = pose.tendril;
   const w = ph - BULB_T * 3 + i * 1.7;
@@ -2802,6 +2863,7 @@ function tendrilWorld(i, pose) {
     TIPS[i][1] + pose.lift + Math.cos(w * 0.8 + i) * a * 0.6,
     TIPS[i][2],
   ];
+  if (pose.curl && pose.curl[3] > 0 && (pose.curl[0] !== 0 || pose.curl[3] !== 1)) { const c = curlLocal(local, pose.curl); local[0] = c[0]; local[1] = c[1]; local[2] = c[2]; }
   if (pose.reach) { const k = BULB_T * BULB_T * (3 - 2 * BULB_T); for (let j = 0; j < 3; j++) local[j] += pose.reach[j] * k; }
   const p = Mat.apply(pose.world[0], local);
   p[1] -= droop * BULB_T * BULB_T;
@@ -3111,6 +3173,8 @@ function drawCreature(pose, corePos, view, proj, eye, t) {
   gl.uniform1f(u.u_rootBlend, CONFIG.wingRootBlend);
   gl.uniform4fv(u.u_tendril, pose.tendril);
   gl.uniform3fv(u.u_reach, pose.reach || [0, 0, 0]);
+  gl.uniform4fv(u.u_curl, pose.curl || [0, 0, 1, 0]);   // 第 4 個是伸長倍數，0 = 不捲
+  gl.uniform3fv(u.u_curlRoot, TAIL_ROOT);
   gl.uniform2fv(u.u_share, pose.share || [0, 0]);
   gl.uniform1f(u.u_tendrilBright, CONFIG.tendrils.brightness);
   gl.uniform1f(u.u_eyeGlow, pose.eyeGlow);
@@ -3175,7 +3239,7 @@ function frame(now) {
   const proj = Mat.perspective(deg(CONFIG.camera.fov), aspect, 0.1, 600);
   const pose = animate(t, dt);
   updateShare(dt, pose);                                 // 分光：尾巴碰尾巴、光流過去
-  pose.reach = shareFx.reach; pose.share = shareFx.band;
+  pose.reach = shareFx.reach; pose.curl = shareFx.curl; pose.share = shareFx.band;
   const corePos = Mat.apply(pose.world[boneIndex.core], [0, 0, 0]);
   updateSpores(t, dt, pose);
   corePosNow = corePos;

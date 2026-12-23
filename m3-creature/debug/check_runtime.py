@@ -464,14 +464,15 @@ CHECKS = [
     for (const [dx, dz] of [[9, 4], [-7, 8]]) young.push({ pos: [dx, 4, dz], heading: 0, age: BR.growTime + 10, scale: BR.youngScale, born: [dx, 4, dz], goal: null });
     const scales = young.map((y) => y.scale);
     const order = [], touch = [];
-    let lastA = 0;
+    let lastA = 0, stretch = 0, curlDeg = 0;
     const step = (sec) => { for (let i = 0; i < sec * 60; i++) { const dt = 1 / 60; updateFlight(i * dt, dt); updateStamina(dt); updateBreeding(dt);
-      const pose = animate(i * dt, dt); updateShare(dt, pose); pose.reach = shareFx.reach; pose.share = shareFx.band;
+      const pose = animate(i * dt, dt); updateShare(dt, pose); pose.reach = shareFx.reach; pose.curl = shareFx.curl; pose.share = shareFx.band;
       const y = shareFx.y;
       if (y) {
         const ev = shareFx.adultFlick > 0 ? 'A閃' : shareFx.band ? 'A尾' : y.shareBand ? 'Y尾' : y.shareFlick > 0.3 ? 'Y閃' : null;
         if (ev && order[order.length - 1] !== ev) order.push(ev);
-        if (ev === 'A閃') { const a = tendrilWorld(0, pose), b = tendrilWorld(0, youngPose(pose, y)); touch.push(Math.hypot(...sub(a, b))); }
+        if (ev === 'A閃') { const a = tendrilWorld(0, pose), b = tendrilWorld(0, youngPose(pose, y)); touch.push(Math.hypot(...sub(a, b)));
+          stretch = Math.max(stretch, Math.hypot(...(shareFx.reach || [0, 0, 0])), Math.hypot(...(y.reach || [0, 0, 0])) * y.scale); curlDeg = Math.max(curlDeg, (shareFx.curl ? shareFx.curl[0] : 0) * 180 / Math.PI); }
       }
     } };
     playCall([0, 4, 0]);
@@ -481,9 +482,11 @@ CHECKS = [
     info.閃動時尾巴末端距離 = touch.length ? Math.max(...touch).toFixed(2) + ' 公尺（最遠）' : '沒有';
     const grew = young.map((y, k) => +(y.scale - scales[k]).toFixed(3));
     info.分光後大小變了 = grew.join('、');
+    info.成體尾巴捲了 = curlDeg.toFixed(0) + ' 度';
+    info.直直拉長的部分 = stretch.toFixed(2) + ' 公尺（越小越柔軟自然）';
     __t.reset(); flight.pos = [0, 0, 0];
     const seq = order.join(',');
-    return { ok: shareFx.done >= 2 && seq.includes('A閃,A尾,Y尾,Y閃') && touch.length && Math.max(...touch) < 0.4 && grew.every((g) => Math.abs(g) < 0.01), info };
+    return { ok: shareFx.done >= 2 && seq.includes('A閃,A尾,Y尾,Y閃') && touch.length && Math.max(...touch) < 0.4 && stretch < 0.3 && grew.every((g) => Math.abs(g) < 0.01), info };
   }"""),
 
   ("D08", "飛行高度上限維持 30（已決定維持現狀，冷卻塔頂端暫時飛不到）", """async () => {
