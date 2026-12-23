@@ -167,6 +167,9 @@ const CONFIG = {
     comeSpeed: 1.6,            // 被呼喚時，幼體飛回成體身邊的速度是平常的幾倍
     circleTime: [6, 10],       // 飛到成體身邊後，繞著成體飛幾秒再自己散開
     circleRadius: 2.4,         // 繞著成體飛的半徑（公尺）
+    // 分光：呼喚幼體回來後，成體和幼體尾巴碰尾巴（不限方向，碰得到就好），成體把光分給幼體
+    //   成體核心快速閃動 → 光沿著成體的尾巴流到末端 → 流進幼體的尾巴 → 換幼體快速閃動（幼體不會突然長大）
+    shareTimes: [0.8, 0.9, 0.7, 0.7, 0.9, 0.6],  // 各段幾秒：靠過去／尾巴伸過去碰到、成體閃、光流過成體尾巴、流過幼體尾巴、幼體閃、尾巴收回
     youngGlow: 0.55,           // 幼體的菌絲和核心比成體暗多少（菌絲還很微弱）
   },
 
@@ -320,6 +323,8 @@ uniform vec4 u_body;                 // (半長, 最粗半徑, 尾巴收尖, 正
 uniform float u_bodyFlat, u_tailLift, u_wrapFrom, u_wrapTo, u_wingSpan, u_wrapGap, u_wrapAngle;
 // 尾巴觸手的飄動：(波動相位, 波動幅度, 轉彎甩動, 下垂量)
 uniform vec4 u_tendril;
+// 分光時尾巴伸過去：末端要多移動多少（身體自己的座標），越往末端彎得越多
+uniform vec3 u_reach;
 out vec3 v_wpos; out vec3 v_nrm; out vec2 v_uv; out vec3 v_lpos;
 
 // 觸手上一點的飄動（JS 的 tendrilWorld 用同一個公式算孢子囊的位置）
@@ -357,7 +362,7 @@ void main() {
     p.y += u_lift * a_w;
   } else if (u_mat == 5) {          // 尾巴觸手：根部跟著尾巴擺，越往末端飄得越多
     float t = fract(a_uv.y);
-    p += vec3(u_sway, u_lift, 0.0) * a_w + tendrilWave(t, floor(a_uv.y));
+    p += vec3(u_sway, u_lift, 0.0) * a_w + tendrilWave(t, floor(a_uv.y)) + u_reach * (t * t * (3.0 - 2.0 * t));
   } else if (u_mat == 1 || u_mat == 4) {   // 翅膀與翅膀上的光點：翅尖因慣性彎曲
     p.y += u_bend * a_w * a_w;
   }
@@ -382,6 +387,7 @@ precision highp int;
 in vec3 v_wpos; in vec3 v_nrm; in vec2 v_uv; in vec3 v_lpos;
 uniform int u_mat;
 uniform float u_spotRoot, u_rootBlend, u_strandBright, u_foldOpacity, u_tendrilBright, u_eyeGlow;
+uniform vec2 u_share;                 // 分光時尾巴上流動的光：(在尾巴上的位置 0 根部 → 1 末端, 亮度)
 uniform vec3 u_camPos, u_corePos, u_lightDir;
 uniform vec3 u_bodyColor, u_coreColor, u_wingColor;
 uniform float u_coreI, u_alpha;
@@ -453,6 +459,9 @@ void main() {
     vec3 col = base * (0.35 + 1.3 * fres) + film(fres * 1.2 + 0.15) * 0.22 * fres + vec3(1.0) * spec * 0.7
              + u_coreColor * (coreLight * 1.3 + (0.15 + 0.6 * I) * (0.3 + bulb));
     float a = 0.05 + 0.55 * fres + 0.35 * coreLight + spec * 0.5 + (0.1 + 0.3 * I) * (0.3 + bulb);
+    float band = u_share.y * exp(-pow((t - u_share.x) * 6.0, 2.0));   // 分光：一團光沿著尾巴流過去
+    col += u_coreColor * band * 4.5;                       // 尾巴很細，光要夠亮才看得出在流動
+    a += band * 0.9;
     o = vec4(col * u_tendrilBright, clamp(a, 0.0, 1.0));
     return;
   }
@@ -1509,13 +1518,24 @@ function updateYoung(dt) {
       y.timer = (y.timer || 0) + dt;
       // 被呼喚了：回應完飛回成體身邊（come），到了就繞著成體飛一下（circle），再自己散開
       if (y.comeAt && breedClock >= y.comeAt) { y.comeAt = 0; y.state = 'come'; y.timer = 0; y.orbitA = Math.atan2(y.pos[0] - flight.pos[0], y.pos[2] - flight.pos[2]); }
-      if (y.state === 'come' || y.state === 'circle') {
+      if (y.sharing) {                                   // 分光中：飛到成體旁邊並排，面向同一個方向，尾巴才碰得到
+        const side = Math.sin(y.orbitA - flight.heading) >= 0 ? 1 : -1;
+        const right = [Math.cos(flight.heading), 0, -Math.sin(flight.heading)], back = [-Math.sin(flight.heading), 0, -Math.cos(flight.heading)];
+        const target = [flight.pos[0] + right[0] * side * 2.3 + back[0] * 0.4, flight.pos[1] + 0.1, flight.pos[2] + right[2] * side * 2.3 + back[2] * 0.4];   // 2.3 公尺：在「不鑽進成體身體」的距離外面
+        // 分光時不用自己找路：直接平順地滑到成體旁邊、轉成和成體同一個方向（不然轉向和對齊會互相拉扯）
+        for (let k = 0; k < 3; k++) y.pos[k] += (target[k] - y.pos[k]) * Math.min(1, dt * 1.8);
+        y.heading += Math.atan2(Math.sin(flight.heading - y.heading), Math.cos(flight.heading - y.heading)) * Math.min(1, dt * 2.5);
+        y.speed = 0; y.vy = 0;
+        input = { fwd: 0, turn: 0, climb: 0 };
+        y.timer = Math.min(y.timer, 0.5);                // 分完光才開始算繞圈的時間
+        y.boost = 1;
+      } else if (y.state === 'come' || y.state === 'circle') {
         if (y.state === 'circle') y.orbitA += dt * 0.8;
         const R = BR.circleRadius * (0.85 + 0.3 * Math.sin(y.born[0] * 3.1));
         const target = [flight.pos[0] + Math.sin(y.orbitA) * R, flight.pos[1] + 0.3 + 0.35 * Math.sin(y.timer * 1.3 + y.born[2]), flight.pos[2] + Math.cos(y.orbitA) * R];
         input = steerTo(route(target, y.pos), y.pos, y.heading).input;
         const d = Math.hypot(...sub(target, y.pos));
-        if (y.state === 'come' && d < 1.3) { y.state = 'circle'; y.timer = 0; y.circleFor = lerp(BR.circleTime[0], BR.circleTime[1], Math.random()); }
+        if (y.state === 'come' && d < 1.3) { y.state = 'circle'; y.timer = 0; y.circleFor = lerp(BR.circleTime[0], BR.circleTime[1], Math.random()); shareStart(y); }
         else if ((y.state === 'circle' && y.timer > y.circleFor) || (y.state === 'come' && y.timer > 45)) { y.state = 'go'; y.goal = null; y.timer = 0; }
         y.boost = y.state === 'come' ? BR.comeSpeed : 1;
       } else {
@@ -1557,6 +1577,46 @@ function updateYoung(dt) {
   }
 }
 
+// 分光：成體和幼體尾巴碰尾巴，把光分給幼體
+//   被呼喚回來的幼體會排隊，一隻一隻來：先飛到成體旁邊（並排），兩條尾巴伸向中間碰在一起，
+//   成體閃 → 光流過成體的尾巴 → 流進幼體的尾巴 → 幼體閃 → 尾巴收回，幼體繼續繞一繞再散開
+const shareFx = { y: null, t: 0, adultFlick: 0, reach: null, band: null, queue: [], done: 0 };
+function shareStart(y) { if (!shareFx.queue.includes(y) && shareFx.y !== y) shareFx.queue.push(y); }
+// 世界座標的位移 → 身體自己的座標（模型矩陣的三個軸，除掉縮放）
+function toLocalDir(M, d) {
+  const out = [0, 0, 0];
+  for (let k = 0; k < 3; k++) { const c = [M[k * 4], M[k * 4 + 1], M[k * 4 + 2]]; out[k] = dot(c, d) / dot(c, c); }
+  return out;
+}
+function updateShare(dt, pose) {
+  const S = shareFx, T = BR.shareTimes;
+  S.adultFlick = 0; S.reach = null; S.band = null;
+  for (const y of young) { y.reach = null; y.shareBand = null; y.shareFlick = Math.max(0, (y.shareFlick || 0) - dt * 3); }
+  if (S.y && !young.includes(S.y)) S.y = null;
+  if (!S.y) { S.queue = S.queue.filter((y) => young.includes(y)); if (!S.queue.length || sleepBlend > 0.5) return; S.y = S.queue.shift(); S.t = 0; }
+  const y = S.y;
+  S.t += dt;
+  const ends = []; let acc = 0; for (const d of T) { acc += d; ends.push(acc); }
+  const seg = ends.findIndex((e) => S.t < e);
+  if (seg < 0) { S.y = null; S.done++; y.sharing = false; return; }
+  const u = (S.t - (seg ? ends[seg - 1] : 0)) / T[seg];                 // 這一段進行到哪裡（0 → 1）
+  y.sharing = true;
+  // 尾巴伸過去：兩條尾巴的末端各往中間移動一半（第 0 段慢慢伸、最後一段慢慢收回）
+  const yp = youngPose(pose, y);
+  const ta = tendrilWorld(0, pose), tb = tendrilWorld(0, yp);
+  const mid = [(ta[0] + tb[0]) / 2, (ta[1] + tb[1]) / 2, (ta[2] + tb[2]) / 2];
+  const ext = seg === 0 ? smooth(u) : seg === T.length - 1 ? 1 - smooth(u) : 1;
+  const gap = Math.hypot(...sub(tb, ta));
+  if (gap < 3.2) {                                                     // 夠近才伸（太遠就等幼體再靠過來）
+    S.reach = toLocalDir(pose.world[0], sub(mid, ta).map((v) => v * ext));
+    y.reach = toLocalDir(yp.world[0], sub(mid, tb).map((v) => v * ext));
+  } else if (seg > 0) { S.t = Math.min(S.t, ends[0] - 0.01); }        // 還沒碰到就先別開始分
+  if (seg === 1) S.adultFlick = 0.7 * (0.5 + 0.5 * Math.sin(S.t * 45));  // 成體快速閃動
+  if (seg === 2) S.band = [u, 1];                                       // 光從成體的尾巴根部流到末端
+  if (seg === 3) y.shareBand = [1 - u, 1];                              // 再從幼體的尾巴末端流回幼體身上
+  if (seg === 4) y.shareFlick = 0.9 * (0.5 + 0.5 * Math.sin(S.t * 45)); // 換幼體快速閃動
+}
+
 // 幼體的姿勢：借用成體這一幀的動作（拍翅、脈動、睡覺），搬到幼體的位置、縮小
 function youngPose(pose, y) {
   const A = Mat.chain(
@@ -1566,8 +1626,9 @@ function youngPose(pose, y) {
   return Object.assign({}, pose, {
     world: pose.world.map((m) => Mat.mul(A, m)),
     glowScale: pose.glowScale * BR.youngGlow,
-    coreI: pose.coreI * lerp(0.6, 1, BR.youngGlow) + (y.replyGlow || 0) * 0.8,     // 回應叫聲時亮一下
+    coreI: (pose.coreI - (pose.shareFlick || 0)) * lerp(0.6, 1, BR.youngGlow) + (y.replyGlow || 0) * 0.8 + (y.shareFlick || 0),   // 回應叫聲時亮一下；分到光時快速閃動
     tendril: [pose.tendril[0], pose.tendril[1], pose.tendril[2], pose.tendril[3] * y.scale],
+    reach: y.reach || null, share: y.shareBand || null,
   });
 }
 
@@ -2636,6 +2697,8 @@ function animate(t, dt) {
   const wave = lerp(breathe, flapPulse, k);
   let coreI = p.pulseBase + p.pulseAmp * wave;
   coreI += callGlow * 0.6 * (1 - sk);                    // 叫的時候核心亮一下
+  const shareFlick = shareFx.adultFlick * (1 - sk);     // 分光：成體核心快速閃動
+  coreI += shareFlick;
   if (split) {                                          // 分裂中：核心快速閃動、越來越亮
     const g = smooth(Math.min(1, split.t / 1.2)) * (1 - smooth(Math.max(0, (split.t - BR.splitTime * 0.7) / (BR.splitTime * 0.3))));
     coreI += g * (0.5 + 0.5 * Math.sin(t * 11));
@@ -2713,7 +2776,7 @@ function animate(t, dt) {
     breath: lerp(0.012 * Math.sin(t * 1.1), 0.02 * Math.sin(breathePhase), sk),
     bend: -CONFIG.wingBend * flapVel,
     phase, pulsePhase, pulseFreq: p.flapFreq / N, fly: k, pulseBase: p.pulseBase, pulseAmp: p.pulseAmp, wave,
-    sleep: sk, breathePhase, breatheSpeed, glowScale: lerp(1, SL.glow, sk) * (1 - 0.5 * tired), tendril, tired,
+    sleep: sk, breathePhase, breatheSpeed, glowScale: lerp(1, SL.glow, sk) * (1 - 0.5 * tired), tendril, tired, shareFlick,
     eyeGlow: CONFIG.eyeSpots.glow * lerp(1, CONFIG.eyeSpots.sleepGlow, sk),
     anchor, anchorYaw,                                  // 幼體借用這一幀的動作時，用來換算位置
   };
@@ -2737,6 +2800,7 @@ function tendrilWorld(i, pose) {
     TIPS[i][1] + pose.lift + Math.cos(w * 0.8 + i) * a * 0.6,
     TIPS[i][2],
   ];
+  if (pose.reach) { const k = BULB_T * BULB_T * (3 - 2 * BULB_T); for (let j = 0; j < 3; j++) local[j] += pose.reach[j] * k; }
   const p = Mat.apply(pose.world[0], local);
   p[1] -= droop * BULB_T * BULB_T;
   return p;
@@ -3044,6 +3108,8 @@ function drawCreature(pose, corePos, view, proj, eye, t) {
   gl.uniform1f(u.u_spotRoot, CONFIG.wingSpots.rootDistance);
   gl.uniform1f(u.u_rootBlend, CONFIG.wingRootBlend);
   gl.uniform4fv(u.u_tendril, pose.tendril);
+  gl.uniform3fv(u.u_reach, pose.reach || [0, 0, 0]);
+  gl.uniform2fv(u.u_share, pose.share || [0, 0]);
   gl.uniform1f(u.u_tendrilBright, CONFIG.tendrils.brightness);
   gl.uniform1f(u.u_eyeGlow, pose.eyeGlow);
 
@@ -3106,6 +3172,8 @@ function frame(now) {
   const view = Mat.lookAt(eye, cam.target, [0, 1, 0]);
   const proj = Mat.perspective(deg(CONFIG.camera.fov), aspect, 0.1, 600);
   const pose = animate(t, dt);
+  updateShare(dt, pose);                                 // 分光：尾巴碰尾巴、光流過去
+  pose.reach = shareFx.reach; pose.share = shareFx.band;
   const corePos = Mat.apply(pose.world[boneIndex.core], [0, 0, 0]);
   updateSpores(t, dt, pose);
   corePosNow = corePos;

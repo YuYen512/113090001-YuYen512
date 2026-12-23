@@ -457,6 +457,35 @@ CHECKS = [
     return { ok: callOk && maxFold > 25 * Math.PI / 180 && after < 5 * Math.PI / 180, info };
   }"""),
 
+  ("D25", "分光：呼喚之後，幼體飛回來和成體尾巴碰尾巴；成體先閃 → 光流過成體尾巴 → 流進幼體尾巴 → 幼體再閃；幼體不會因此突然長大", """async () => {
+    const info = {};
+    __t.reset(); flight.pos = [0, 4, 0]; setMode('hover');
+    young.length = 0;
+    for (const [dx, dz] of [[9, 4], [-7, 8]]) young.push({ pos: [dx, 4, dz], heading: 0, age: BR.growTime + 10, scale: BR.youngScale, born: [dx, 4, dz], goal: null });
+    const scales = young.map((y) => y.scale);
+    const order = [], touch = [];
+    let lastA = 0;
+    const step = (sec) => { for (let i = 0; i < sec * 60; i++) { const dt = 1 / 60; updateFlight(i * dt, dt); updateStamina(dt); updateBreeding(dt);
+      const pose = animate(i * dt, dt); updateShare(dt, pose); pose.reach = shareFx.reach; pose.share = shareFx.band;
+      const y = shareFx.y;
+      if (y) {
+        const ev = shareFx.adultFlick > 0 ? 'A閃' : shareFx.band ? 'A尾' : y.shareBand ? 'Y尾' : y.shareFlick > 0.3 ? 'Y閃' : null;
+        if (ev && order[order.length - 1] !== ev) order.push(ev);
+        if (ev === 'A閃') { const a = tendrilWorld(0, pose), b = tendrilWorld(0, youngPose(pose, y)); touch.push(Math.hypot(...sub(a, b))); }
+      }
+    } };
+    playCall([0, 4, 0]);
+    step(40);
+    info.分了幾隻 = shareFx.done + ' / ' + young.length;
+    info.順序 = order.slice(0, 8).join(' → ');
+    info.閃動時尾巴末端距離 = touch.length ? Math.max(...touch).toFixed(2) + ' 公尺（最遠）' : '沒有';
+    const grew = young.map((y, k) => +(y.scale - scales[k]).toFixed(3));
+    info.分光後大小變了 = grew.join('、');
+    __t.reset(); flight.pos = [0, 0, 0];
+    const seq = order.join(',');
+    return { ok: shareFx.done >= 2 && seq.includes('A閃,A尾,Y尾,Y閃') && touch.length && Math.max(...touch) < 0.4 && grew.every((g) => Math.abs(g) < 0.01), info };
+  }"""),
+
   ("D08", "飛行高度上限維持 30（已決定維持現狀，冷卻塔頂端暫時飛不到）", """async () => {
     const tower = COL.cyls.find((c) => c.shell);
     const top = tower.base[1] + tower.height;
