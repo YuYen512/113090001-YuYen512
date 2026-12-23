@@ -194,13 +194,14 @@ const CONFIG = {
     drip: 0.22,                // 地底滴水聲（照使用者第二個參考範例「寧靜水滴聲」重做）
     dripEvery: [15, 35],       // 隔幾秒滴一下（使用者：偶爾有就好 → 6～16 秒 → 再拉長，不會隨時都有水在滴）
     dripPair: 0.15,            // 有多少機會連著滴兩下（原本 0.3）
+    dripCave: 0.35,            // 水滴後面那段很長、很暗的洞穴回音（參考「恐怖水滴聲」的陰森感；使用者：一點點就好、不要太大聲）
     dripEcho: 2.5,             // 水滴的回音是其他聲音的幾倍（參考「恐怖水滴聲」：水滴後面有很長的洞穴回音，聽起來才像在洞裡滴進水裡）
     rumble: 0.08,               // 背景的低沉轟鳴（參考「外気」「ゴゴゴ激しい地鳴り音」）：一直都在、很小聲
     rumbleCave: 1.7,           // 地底的轟鳴是地面的幾倍，而且比較粗（像地鳴り的「ゴゴゴ」）
     machine: 0.035,            // 地底的機器運轉聲：廢棄的冷卻設備好像還在轉，很小聲（只在地底）
     machinePitch: 55,          // 機器的基本音高（Hz）。很低，筆電喇叭放不出來，但泛音（110、165、220…Hz）聽得到，耳朵會自己補出低音
     groundLeaves: 0.12,        // 地上的落葉＋草叢聲（參考「木枯らし」「草むらガサゴソ」）：跟著風一起，飛得越低越清楚
-    water: 0,                  // 地底很輕的水波聲（跟滴水一起先關掉；原本 0.25）
+    water: 0.05,               // 地底很細微的水面晃動聲（照「寧靜水滴聲」裡水滴之間的聲音重做；第一版是悶悶的低頻，方向錯了）。0.025 和範例一樣小聲，但地底還有轟鳴和機器聲，所以大一點點
   },
 
   // 自己的行為：沒人操作時自己探索、天快亮時自己找地方躲起來
@@ -1592,6 +1593,20 @@ function makeEcho(ctx, seconds) {
   return conv;
 }
 
+// 很長、很暗的洞穴回音（參考「恐怖水滴聲」：水滴落下後音量很快掉到一成，但之後一直維持、超過 1.2 秒都還在；
+// 沒有一下一下分開的回音，而是糊成一片 → 像在很大的空洞裡）。只給水滴用
+function makeCaveVerb(ctx, seconds) {
+  const len = Math.floor(ctx.sampleRate * seconds), pre = Math.floor(ctx.sampleRate * 0.03);
+  const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    for (let i = pre; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-6.9 * (i - pre) / (ctx.sampleRate * 4));   // 4 秒才完全安靜
+  }
+  const conv = ctx.createConvolver();
+  conv.buffer = buf;
+  return conv;
+}
+
 // 建立聲音的「線路」：每個聲音 → 主音量 → 喇叭；另外分一點送到回音
 function soundGraph(ctx) {
   const master = ctx.createGain();
@@ -1606,7 +1621,14 @@ function soundGraph(ctx) {
   const noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
   const nd = noise.getChannelData(0);
   for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
-  return { master, echo, echoSend, noise };
+  // 水滴專用的長回音：聲音比較暗（只留 2800 Hz 以下），陰森但不刺耳
+  const caveVerb = makeCaveVerb(ctx, 5);
+  const caveDark = ctx.createBiquadFilter();
+  caveDark.type = 'lowpass'; caveDark.frequency.value = 2800;
+  const caveSend = ctx.createGain();
+  caveSend.gain.value = SND.dripCave;
+  caveSend.connect(caveVerb).connect(caveDark).connect(master);
+  return { master, echo, echoSend, noise, caveSend };
 }
 
 // 一聲：f = 音高，len = 持續多久，glide = 結束時的音高（滑音），vol = 音量，pos = 3D 位置，bright = 多亮
@@ -1829,6 +1851,36 @@ function groundRustleBuffer(ctx, seconds) {
   return buf;
 }
 
+// 地底很細微的水面晃動聲（分析「寧靜水滴聲」裡水滴之間的空檔）：
+//   頻率：1200～8000 Hz 一片柔柔的沙聲，1500～4500 Hz 最明顯
+//   起伏：每秒約 0.4～1.7 次慢慢變大變小（水面一波一波輕輕拍）
+//   4000 Hz 以上偶爾有很細的「噗」（小氣泡），左右兩邊幾乎不一樣（聲音從四面八方來）
+//   音量：比最大聲的水滴小很多（約 -39 dB），非常小聲
+function waterSurfaceBuffer(ctx, seconds) {
+  const sr = ctx.sampleRate, n = Math.floor(sr * seconds);
+  const buf = ctx.createBuffer(2, n, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch), env = new Float32Array(n);
+    const ph = [Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28];
+    for (let i = 0; i < n; i++) {                          // 水面拍動：幾個慢波疊在一起（頻率是 1/seconds 的整數倍，循環接得起來）
+      const t = i / sr, k = 2 * Math.PI / seconds;
+      const lap = 0.4 * Math.sin(k * 3 * t + ph[0]) + 0.3 * Math.sin(k * 7 * t + ph[1]) + 0.2 * Math.sin(k * 10 * t + ph[2]) + 0.15 * Math.sin(k * 14 * t + ph[3]);
+      env[i] = Math.pow(0.15 + 0.85 * Math.max(0, 0.5 + lap), 2.2);
+    }
+    for (let k = 0; k < seconds * 5; k++) {                // 小氣泡「噗」：每秒約 5 下、每下 0.002～0.006 秒
+      const at = Math.floor(Math.random() * n), len = Math.floor(sr * (0.002 + Math.random() * 0.004)), amp = 0.8 + Math.random() * 1.2;
+      for (let i = 0; i < len; i++) env[(at + i) % n] += amp * Math.exp(-4 * i / len);
+    }
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * env[i];
+    for (let k = 0; k < seconds * 1; k++) {                // 偶爾一個很小的氣泡音（往上滑的小「啵」）
+      const at = Math.floor(Math.random() * n), len = Math.floor(sr * 0.015), f = 1500 + Math.random() * 2000;
+      let p = 0;
+      for (let i = 0; i < len; i++) { p += 2 * Math.PI * f * (1 + 0.3 * i / len) / sr; d[(at + i) % n] += 0.15 * Math.sin(p) * Math.exp(-5 * i / len); }
+    }
+  }
+  return buf;
+}
+
 // 打開聲音時，把一直在播的幾條「環境聲線」接好：風、地底水波。音量先是 0，由 updateAmbient 每一格慢慢調
 function startAmbient(ctx, graph) {
   const wind = loopNoise(ctx, 6, false);
@@ -1918,13 +1970,18 @@ function startAmbient(ctx, graph) {
   motor.connect(motorTone).connect(motorBody).connect(machineGain).connect(graph.master);
   machineGain.connect(graph.echoSend);
 
-  const water = loopNoise(ctx, 5, false);
-  const waterTone = ctx.createBiquadFilter();            // 很悶的低頻 → 遠遠的水波聲
-  waterTone.type = 'lowpass';
-  waterTone.frequency.value = 420;
+  const water = ctx.createBufferSource();
+  water.buffer = waterSurfaceBuffer(ctx, 8);
+  water.loop = true;
+  const waterLow = ctx.createBiquadFilter();
+  waterLow.type = 'highpass'; waterLow.frequency.value = 1200;
+  const waterTop = ctx.createBiquadFilter();
+  waterTop.type = 'lowpass'; waterTop.frequency.value = 8000;
+  const waterTone = ctx.createBiquadFilter();             // 1500～4500 Hz 稍微明顯一點
+  waterTone.type = 'peaking'; waterTone.frequency.value = 2600; waterTone.Q.value = 0.7; waterTone.gain.value = 3;
   const waterGain = ctx.createGain();
   waterGain.gain.value = 0;
-  water.connect(waterTone).connect(waterGain).connect(graph.master);
+  water.connect(waterLow).connect(waterTop).connect(waterTone).connect(waterGain).connect(graph.master);
   waterGain.connect(graph.echoSend);
   water.start();
   return { windTone, windGain, windPan, waterGain, leafGain, leafPan, groundGain, bedGain, bedLow, shakeDepth, machineGain };
@@ -2025,6 +2082,7 @@ function dripSound(ctx, t, f, vol, pos, len) {
   const wet = ctx.createGain();                            // 水滴特別送多一點到回音
   wet.gain.value = SND.dripEcho;
   placed.connect(wet).connect(sound.echoSend);
+  if (sound.caveSend) placed.connect(sound.caveSend);    // 陰森的長回音（一點點）
 }
 
 function playDrip(pos) {
