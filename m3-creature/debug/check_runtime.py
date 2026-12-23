@@ -394,7 +394,7 @@ CHECKS = [
     return { ok: p1 > 3 && h1 === 0 && (SND.flapVolume === 0 || (f1 >= 18 && f1 <= 30)) && p2 > 0 && p2 === h2 && sound.stats.calls === 0 && info.叫一聲後幼體回應 === '3 / 3', info };
   }"""),
 
-  ("D21", "環境音：地面上偶爾吹一陣風（不是一直吹；飛越高越大）、樹葉沙沙聲跟著風（沒風就不響）、地上的落葉草叢聲也跟著風、背景轟鳴一直都在（地底比較大）、地底有機器運轉聲、偶爾的廢墟嘎吱聲（目前關掉）、沒有滴水；地底有滴水聲、沒有風和嘎吱；打開聲音也不會出錯", """async () => {
+  ("D21", "環境音：地面上偶爾吹一陣風（不是一直吹；飛越高越大）、樹葉沙沙聲跟著風（沒風就不響）、地上的落葉草叢聲也跟著風、背景轟鳴一直都在（地底比較大）、地底有機器運轉聲、偶爾的廢墟嘎吱聲（目前關掉）、沒有滴水；地底偶爾有滴水聲（不是連續不斷）、沒有風和嘎吱；打開聲音也不會出錯", """async () => {
     const info = {};
     __t.reset();
     const stay = (pos, sec) => {
@@ -418,7 +418,7 @@ CHECKS = [
     info.打開聲音 = err || '沒有錯誤';
     __t.reset(); flight.pos = [0, 0, 0];
     return { ok: low.wind > 0 && low.windy < 0.4 && low.leaves > 0 && low.leavesWithoutWind === 0 && cave.leaves === 0 && low.ground > 0 && cave.ground === 0 && low.rumbleMin > 0 && cave.rumble > low.rumble * 1.3 && cave.machine > 0 && low.machine === 0 && high.wind > low.wind * 1.4 && low.creaks >= 2 && low.drips === 0
-                 && cave.wind === 0 && cave.creaks === 0 && cave.drips >= 10 && !err, info };
+                 && cave.wind === 0 && cave.creaks === 0 && cave.drips >= 2 && cave.drips <= 10 && !err, info };
   }"""),
 
   ("D08", "飛行高度上限維持 30（已決定維持現狀，冷卻塔頂端暫時飛不到）", """async () => {

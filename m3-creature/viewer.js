@@ -191,8 +191,9 @@ const CONFIG = {
     leaves: 0.28,              // 樹葉的沙沙聲（原本 0.35）：跟著風一起，有風才響；聲音從最近的那棵大樹傳來（越近越大聲）
     creak: 0,                  // 廢墟嘎吱聲（門被推開的「咿——」）。使用者覺得有點可怕，先關掉；想加回來改成 0.35
     creakEvery: [12, 30],      // 隔幾秒嘎吱一次（風大的時候比較快）
-    drip: 0,                   // 地底滴水聲（先關掉：使用者覺得不太像，要再找參考範例；想加回來改成 0.2）
-    dripEvery: [1.6, 2.4],     // 隔幾秒滴一滴（參考錄音「水が滴る音」大約每 2 秒一滴）
+    drip: 0.22,                // 地底滴水聲（照使用者第二個參考範例「寧靜水滴聲」重做）
+    dripEvery: [6, 16],        // 隔幾秒滴一下（使用者：不要連續不斷，偶爾有就好）
+    dripPair: 0.3,             // 有多少機會連著滴兩下
     rumble: 0.08,               // 背景的低沉轟鳴（參考「外気」「ゴゴゴ激しい地鳴り音」）：一直都在、很小聲
     rumbleCave: 1.7,           // 地底的轟鳴是地面的幾倍，而且比較粗（像地鳴り的「ゴゴゴ」）
     machine: 0.035,            // 地底的機器運轉聲：廢棄的冷卻設備好像還在轉，很小聲（只在地底）
@@ -1993,74 +1994,43 @@ function playCreak(pos, gust) {
   }
 }
 
-// 滴水（照參考錄音「水が滴る音」調整）：
-//   第 1 版：650～1350 Hz、音高往上滑、0.04 秒就沒了 → 使用者覺得太尖太細
-//   第 2 版：700 或 1200 Hz、稍微往下、0.02 秒就沒了 → 太悶
-//   第 3 版（現在）：取中間 900～1500 Hz、稍微往下；尾巴拉長到約 0.15 秒慢慢變小；加一個很淡的泛音（比較清亮）；
-//                 掉進水面後，濺起來的小水滴一滴比一滴小，再加一點很輕的水波聲慢慢消失（使用者：水掉到水面上應該是漸弱）
-function dripSound(ctx, t, f, vol, pos, click) {
-  const env = ctx.createGain();
-  env.gain.setValueAtTime(0, t);
-  env.gain.linearRampToValueAtTime(vol, t + 0.002);
-  env.gain.setTargetAtTime(0, t + 0.004, 0.045);
-  for (const [mul, a] of [[1, 1], [2.3, 0.18]]) {         // 主音＋很淡的泛音
+// 滴水：
+//   第 1 版：650～1350 Hz、音高往上滑 → 太尖太細
+//   第 2 版（參考「水が滴る音」）：700 或 1200 Hz → 太悶
+//   第 3 版：取中間、尾巴拉長到 0.15 秒、一串小水滴＋水波聲 → 使用者覺得還是不太像，換新的參考範例
+//   第 4 版（現在，參考「寧靜水滴聲」）：分析範例裡最清楚的水滴 ——
+//     音高集中在 950～1030 Hz，落下時只往下掉一點點（約 8%）；
+//     聲音很短：0.01 秒剩一半、0.02 秒就快沒了（乾淨的一聲「滴」），0.04 秒時有一下很小的回彈；
+//     泛音在主音的 1.8、2.5、4.7 倍（不整齊的比例，水滴的特徵），越高的消失得越快；
+//     之後慢慢變小的感覺，主要是洞穴的回音
+function dripSound(ctx, t, f, vol, pos) {
+  const out = ctx.createGain();
+  for (const [mul, a, dec] of [[1, 1, 0.022], [1.8, 0.3, 0.014], [2.5, 0.25, 0.011], [4.7, 0.1, 0.007]]) {
     const o = ctx.createOscillator();
     o.type = 'sine';
     o.frequency.setValueAtTime(f * mul, t);
-    o.frequency.exponentialRampToValueAtTime(f * mul * 0.92, t + 0.08);
+    o.frequency.exponentialRampToValueAtTime(f * mul * 0.92, t + 0.03);
     const g = ctx.createGain();
-    g.gain.value = a;
-    o.connect(g).connect(env);
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(vol * a, t + 0.002);
+    g.gain.setTargetAtTime(0, t + 0.002, dec);
+    o.connect(g).connect(out);
     o.start(t);
-    o.stop(t + 0.4);
+    o.stop(t + 0.2);
   }
-  const out = [env];
-  if (click) {
-    // 落下瞬間的「啪」：一小段雜訊，只留很高的頻率
-    const n = ctx.createBufferSource();
-    n.buffer = sound.noise;
-    const hp = ctx.createBiquadFilter();
-    hp.type = 'highpass'; hp.frequency.value = 4000;
-    const ce = ctx.createGain();
-    ce.gain.setValueAtTime(vol * 1.4, t);
-    ce.gain.setTargetAtTime(0, t + 0.001, 0.005);
-    n.connect(hp).connect(ce);
-    n.start(t, Math.random() * 0.5, 0.05);
-    out.push(ce);
-    // 水波：很輕的「沙——」慢慢消失（水面晃動的聲音）
-    const w = ctx.createBufferSource();
-    w.buffer = sound.noise;
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass'; bp.frequency.value = f * 0.8; bp.Q.value = 1.2;
-    const we = ctx.createGain();
-    we.gain.setValueAtTime(0, t);
-    we.gain.linearRampToValueAtTime(vol * 0.12, t + 0.03);
-    we.gain.setTargetAtTime(0, t + 0.05, 0.22);
-    w.connect(bp).connect(we);
-    w.start(t, Math.random() * 0.2, 0.8);
-    out.push(we);
-  }
-  for (const node of out) {
-    const placed = placeAt(ctx, node, pos, 5);
-    placed.connect(sound.master);
-    placed.connect(sound.echoSend);                       // 地底回音很大，滴答聲會在洞裡迴盪
-  }
+  const placed = placeAt(ctx, out, pos, 5);
+  placed.connect(sound.master);
+  placed.connect(sound.echoSend);                         // 洞穴的回音讓它慢慢淡掉
 }
 
 function playDrip(pos) {
   sound.stats.drips++;
   if (!sound.on || SND.drip <= 0) return;
   const ctx = sound.ctx, t = ctx.currentTime + 0.01;
-  const f = 900 + Math.random() * 600;
-  const vol = SND.drip * (0.6 + 0.4 * Math.random());
-  dripSound(ctx, t, f, vol, pos, true);
-  // 濺起來的小水滴：一滴比一滴小、間隔一點點變長 → 漸弱
-  let after = t, v = vol * 0.28;
-  for (let k = 0, m = 2 + Math.floor(Math.random() * 2); k < m; k++) {
-    after += 0.13 + 0.05 * k + Math.random() * 0.06;
-    dripSound(ctx, after, f * (1.05 + Math.random() * 0.15), v, pos, false);
-    v *= 0.45;
-  }
+  const f = 930 + Math.random() * 140;
+  const vol = SND.drip * (0.35 + 0.65 * Math.random());  // 有遠有近：大多小聲，偶爾一滴比較大聲
+  dripSound(ctx, t, f, vol, pos);
+  dripSound(ctx, t + 0.035 + Math.random() * 0.01, f * 1.02, vol * 0.22, pos);   // 0.04 秒左右的小回彈
 }
 
 // 每一格都會呼叫：決定風多大、什麼時候嘎吱、什麼時候滴水。聲音關著的時候也照樣算（只是不出聲），方便檢查
@@ -2107,8 +2077,10 @@ function updateAmbient(dt) {
   if (under && c >= amb.nextDrip) {
     const x = lerp(POOL.pool[0], POOL.pool[1], Math.random()), z = lerp(POOL.pool[2], POOL.pool[3], Math.random());
     playDrip([x, POOL.water_y, z]);
-    amb.nextDrip = c + lerp(SND.dripEvery[0], SND.dripEvery[1], Math.random());
-  } else if (!under) amb.nextDrip = c + 0.5;              // 一下去很快就會聽到第一滴
+    // 偶爾連著滴兩下（第二下隔一點點、從別的地方）；不然就等久一點
+    amb.nextDrip = !amb.pairDone && Math.random() < SND.dripPair ? c + 0.3 + Math.random() * 0.6 : c + lerp(SND.dripEvery[0], SND.dripEvery[1], Math.random());
+    amb.pairDone = amb.nextDrip - c < 1;
+  } else if (!under) { amb.nextDrip = c + 1.5; amb.pairDone = false; }   // 一下去過一下下就會聽到第一滴
   if (!sound.on || !sound.amb) return;
   const now = sound.ctx.currentTime, A = sound.amb;
   A.windGain.gain.setTargetAtTime(wind * 0.6, now, under ? 0.4 : 0.8);
