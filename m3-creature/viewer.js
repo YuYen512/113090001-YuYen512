@@ -1518,13 +1518,15 @@ function updateYoung(dt) {
       y.timer = (y.timer || 0) + dt;
       // 被呼喚了：回應完飛回成體身邊（come），到了就繞著成體飛一下（circle），再自己散開
       if (y.comeAt && breedClock >= y.comeAt) { y.comeAt = 0; y.state = 'come'; y.timer = 0; y.orbitA = Math.atan2(y.pos[0] - flight.pos[0], y.pos[2] - flight.pos[2]); }
-      if (y.sharing) {                                   // 分光中：飛到成體旁邊並排，面向同一個方向，尾巴才碰得到
+      if (y.sharing) {                                   // 分光中：成體在前，幼體在成體的右後方或左後方，頭稍微往外轉、尾巴朝向成體的尾巴 → 兩條尾巴的末端本來就很近
+        // （使用者：並排不太合理；成體在幼體斜前方，尾巴比較好碰在一起。位置是實際算過的：這樣兩個末端只差約 0.8 公尺）
         const side = Math.sin(y.orbitA - flight.heading) >= 0 ? 1 : -1;
         const right = [Math.cos(flight.heading), 0, -Math.sin(flight.heading)], back = [-Math.sin(flight.heading), 0, -Math.cos(flight.heading)];
-        const target = [flight.pos[0] + right[0] * side * 2.3 + back[0] * 0.4, flight.pos[1] + 0.1, flight.pos[2] + right[2] * side * 2.3 + back[2] * 0.4];   // 2.3 公尺：在「不鑽進成體身體」的距離外面
-        // 分光時不用自己找路：直接平順地滑到成體旁邊、轉成和成體同一個方向（不然轉向和對齊會互相拉扯）
+        const target = [flight.pos[0] + right[0] * side * 1.0 + back[0] * 1.8, flight.pos[1] + 0.1, flight.pos[2] + right[2] * side * 1.0 + back[2] * 1.8];
+        const faceTo = flight.heading + side * deg(40);  // 頭往外轉約 40 度（尾巴就轉向成體那邊）
+        // 分光時不用自己找路：直接平順地滑到位置、轉好方向（不然轉向和對齊會互相拉扯）
         for (let k = 0; k < 3; k++) y.pos[k] += (target[k] - y.pos[k]) * Math.min(1, dt * 1.8);
-        y.heading += Math.atan2(Math.sin(flight.heading - y.heading), Math.cos(flight.heading - y.heading)) * Math.min(1, dt * 2.5);
+        y.heading += Math.atan2(Math.sin(faceTo - y.heading), Math.cos(faceTo - y.heading)) * Math.min(1, dt * 2.5);
         y.speed = 0; y.vy = 0;
         input = { fwd: 0, turn: 0, climb: 0 };
         y.timer = Math.min(y.timer, 0.5);                // 分完光才開始算繞圈的時間
