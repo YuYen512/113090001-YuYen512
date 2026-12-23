@@ -2152,7 +2152,7 @@ function updateAmbient(dt) {
   }
   const u = (c - amb.gustAt) / amb.gustLen;                // 這一陣風吹到哪裡了（0 開始 → 1 結束）
   // 開頭和結尾都很平緩（慢慢起風、慢慢停），中間忽強忽弱
-  const shape = u > 0 && u < 1 ? (0.5 - 0.5 * Math.cos(2 * Math.PI * u)) * (0.75 + 0.15 * Math.sin(c * 0.7) + 0.1 * Math.sin(c * 1.9)) : 0;
+  const shape = u > 0 && u < 1 ? Math.pow(0.5 - 0.5 * Math.cos(2 * Math.PI * u), 0.7) * 0.75 * (0.85 + 0.1 * Math.sin(c * 0.7) + 0.05 * Math.sin(c * 1.9)) : 0;   // 最大聲的地方壓低（使用者：最大聲時再小一點），整陣風比較平均
   const gust = shape * amb.gustPower;
   const height = clamp01((flight.pos[1] - groundHeightAt(flight.pos[0], flight.pos[2], flight.pos[1])) / 20);
   const wind = under ? 0 : SND.wind * gust * lerp(1, SND.windHigh, height);
