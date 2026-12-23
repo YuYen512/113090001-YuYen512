@@ -135,8 +135,15 @@ const CONFIG = {
 
   // 地底冷卻池
   coolingPool: {
-    glow: [0.06, 0.26, 0.7],   // 池水藍光的顏色和亮度
-    light: [0.12, 0.42, 1.0],  // 池水照亮四周牆壁的光
+    glow: [0.06, 0.36, 0.72],  // 池水藍光的顏色和亮度（照片裡是偏藍綠的光）
+    light: [0.16, 0.55, 1.3],  // 池水照亮四周牆壁的光（池子變大了，照亮的範圍也大）
+    clear: 0.12,               // 水面有多透明（0 = 完全透明、1 = 完全看不到水裡）。參考照片：水很清，看得到池底的燃料架
+    deep: [0.008, 0.1, 0.18],  // 越深越變成這個顏色（深的藍綠）
+    absorb: 0.07,              // 水「吃掉」顏色的速度：每深一公尺越藍一點（照片的水很清，十幾公尺深還看得到底）
+    bottomGlow: [0.04, 0.45, 0.85],  // 池底發出的藍光（照片裡池底的燃料架附近最亮）
+    lamps: [0.35, 0.75, 1.0],  // 池壁水下的燈（照片 1：水面下一排燈）
+    fog: 0.022,                // 地底的黑霧有多濃：廠房很大，遠處沒入黑暗、看不到邊（100 公尺外只剩一成）
+    fogColor: [0.004, 0.016, 0.026],
   },
 
   // 繁殖：自行分裂。在地底冷卻池邊，核心分出一小顆光，包成卵黏在池壁上，孵出幼體
@@ -288,6 +295,7 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const deg = (d) => d * Math.PI / 180;
 const smooth = (t) => t * t * (3 - 2 * t);
 const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
 // ---------------------------------------------------------------------
 //  著色器
@@ -666,7 +674,7 @@ void main() {
 const WATER_FS = `#version 300 es
 precision highp float;
 in vec3 v_w; out vec4 o;
-uniform vec3 u_camPos, u_glow, u_corePos, u_coreColor; uniform float u_time, u_coreI; uniform vec4 u_rect;
+uniform vec3 u_camPos, u_glow, u_corePos, u_coreColor, u_fogC; uniform float u_time, u_coreI, u_clear, u_fogD; uniform vec4 u_rect;
 float h21(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float vnoise(vec2 p) {
   vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -677,19 +685,21 @@ void main() {
   // 水面的小波紋（兩層往不同方向慢慢流）
   float w1 = vnoise(p * 1.3 + vec2(u_time * 0.12, u_time * 0.05));
   float w2 = vnoise(p * 2.7 - vec2(u_time * 0.07, u_time * 0.11));
-  float caustic = pow(1.0 - abs(w1 + w2 - 1.0), 6.0);
-  // 越靠池中央越深、越亮（光從池底的深處發出來）
-  vec2 c = vec2(u_rect.x + u_rect.y, u_rect.z + u_rect.w) * 0.5, h = vec2(u_rect.y - u_rect.x, u_rect.w - u_rect.z) * 0.5;
-  vec2 q = abs(p - c) / h;
-  float center = 1.0 - smoothstep(0.2, 1.0, max(q.x, q.y));
+  float caustic = pow(1.0 - abs(w1 + w2 - 1.0), 6.0) * 0.6;
+  // 水很清：往正下方看幾乎透明（看得到池底），斜斜看過去越來越像一面鏡子（菲涅耳）
   vec3 V = normalize(u_camPos - v_w);
   float fres = pow(1.0 - max(V.y, 0.0), 3.0);
-  vec3 col = u_glow * (0.35 + 0.65 * center) * (0.8 + 0.5 * caustic);
-  col += vec3(0.6, 0.8, 1.0) * fres * 0.08;
+  vec3 col = u_glow * (0.25 + 0.5 * caustic);
+  col += vec3(0.3, 0.75, 0.95) * fres * 0.16;
+  float a = mix(u_clear, 0.62, fres) + 0.1 * caustic;      // 斜斜看也不要太像鏡子，水裡的藍光才透得出來
   // 生物飛近時，牠的光倒映在水面上
   vec3 L = u_corePos - v_w;
   col += u_coreColor * u_coreI * 0.6 / (1.0 + dot(L, L) * 0.25) * (0.6 + 0.4 * caustic);
-  o = vec4(col, 0.94);
+  // 遠處的水面沒入地底的黑霧
+  float f = 1.0 - exp(-length(u_camPos - v_w) * u_fogD);
+  col = mix(col, u_fogC, f);
+  a = mix(a, 1.0, f);
+  o = vec4(col, min(a, 1.0));
 }`;
 
 // 真菌：貼在表面上的一片發光菌斑（菌絲網 + 幾顆小菇），會呼吸般明滅；生物靠近時亮起來
@@ -766,6 +776,8 @@ uniform vec3 u_camPos, u_moonDir, u_moonColor, u_skyAmb, u_groundAmb, u_fogColor
 uniform float u_coreI, u_coreLight, u_fogDensity;
 // 地底冷卻池：房間範圍 (x0, x1, z0, z1)、洞口範圍、天花板底面高度、池水的光（位置、顏色）
 uniform vec4 u_room, u_hole; uniform float u_ceilY; uniform vec3 u_poolLightPos, u_poolLight;
+// 冷卻池（池壁內側的範圍）、水面和池底的高度、水裡的顏色、地底的霧
+uniform vec4 u_pool; uniform float u_waterY, u_basinY, u_absorb, u_caveFog; uniform vec3 u_deep, u_bottomGlow, u_lamps, u_caveFogColor;
 out vec4 o;
 
 float hash3(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -796,17 +808,36 @@ vec3 lit(vec3 N, vec3 base) {
   vec3 core = u_coreColor * u_coreI * u_coreLight * facing / (1.0 + d2 * 0.12);
   // 地底：天光幾乎照不到，只剩池水淡淡的藍光
   float ug = underground();
-  vec3 P = u_poolLightPos - v_wpos;
+  // 池水的光：從水面上最近的那一點照過來（池子很大，所以不是一盞燈，而是整片水面在發光）
+  vec2 qn = clamp(v_wpos.xz, u_pool.xz, u_pool.yw);
+  vec3 P = vec3(qn.x, u_waterY + 0.3, qn.y) - v_wpos;
   float pd2 = dot(P, P);
   float pf = max(dot(N, P * inversesqrt(max(pd2, 1e-4))), 0.0) * 0.8 + 0.2;
-  vec3 pool = u_poolLight * pf / (1.0 + pd2 * 0.03) * ug;
-  vec3 sky = (amb + u_moonColor * moon) * (1.0 - ug) + vec3(0.012, 0.014, 0.02) * ug;
+  vec3 pool = u_poolLight * pf / (1.0 + pd2 * 0.012) * ug;
+  vec3 sky = (amb + u_moonColor * moon) * (1.0 - ug) + vec3(0.02, 0.03, 0.04) * ug;   // 地底：很暗，但看得出欄杆、吊車的輪廓
   return base * (sky + core + pool);
 }
 vec3 fogged(vec3 c) {
+  float ug = underground();
+  // 在池水裡面（池壁內側、水面以下）：越深越藍，池底發出藍光，池壁上有一排水下的燈
+  vec2 pin = step(u_pool.xz - 0.05, v_wpos.xz) * step(v_wpos.xz, u_pool.yw + 0.05);
+  if (pin.x * pin.y > 0.5 && v_wpos.y < u_waterY) {
+    float depth = u_waterY - v_wpos.y;
+    vec3 V = normalize(u_camPos - v_wpos);
+    float path = depth / max(V.y, 0.25);               // 光從這裡穿過水到水面要走多遠
+    c = mix(c * vec3(0.45, 0.8, 1.0), u_deep, 1.0 - exp(-path * u_absorb));
+    c += u_bottomGlow * exp(-(v_wpos.y - u_basinY) * 0.15) * (0.55 + 0.45 * exp(-path * 0.04));   // 池底和燃料架發出藍光
+    float lz = abs(fract((v_wpos.z - u_pool.z) / 7.0) - 0.5) * 7.0;          // 每 7 公尺一盞
+    float lx = abs(fract((v_wpos.x - u_pool.x) / 7.0) - 0.5) * 7.0;
+    float ly = v_wpos.y - (u_waterY - 1.6);
+    float nearWall = max(step(v_wpos.x, u_pool.x + 0.1), max(step(u_pool.y - 0.1, v_wpos.x), max(step(v_wpos.z, u_pool.z + 0.1), step(u_pool.w - 0.1, v_wpos.z))));
+    float along = (v_wpos.x < u_pool.x + 0.1 || v_wpos.x > u_pool.y - 0.1) ? lz : lx;
+    c += u_lamps * nearWall * exp(-(along * along * 1.6 + ly * ly * 4.0)) * 1.2;
+  }
   float d = length(v_wpos - u_camPos);
-  vec3 fogC = mix(u_fogColor, vec3(0.005, 0.012, 0.025), underground());   // 地底的霧是暗的
-  return mix(c, fogC, 1.0 - exp(-d * u_fogDensity));
+  vec3 fogC = mix(u_fogColor, u_caveFogColor, ug);       // 地底的霧是暗的
+  float dens = mix(u_fogDensity, u_caveFog, ug);          // 而且比較濃：廠房很大，遠處看不到邊
+  return mix(c, fogC, 1.0 - exp(-d * dens));
 }
 
 void main() {
@@ -1187,10 +1218,11 @@ const inPoolXZ = (x, z) => POOL && x > POOL.pool[0] && x < POOL.pool[1] && z > P
 const inHoleXZ = (x, z, m = 0) => POOL && x > POOL.hole[0] - m && x < POOL.hole[1] + m && z > POOL.hole[2] - m && z < POOL.hole[3] + m;
 const inChamber = (p) => inRoomXZ(p[0], p[2]) && p[1] < POOL.ceiling_y + 0.5;    // 在地底房間裡
 
-// 地面高度：在地底房間的範圍裡是房間的地板（冷卻池裡是水面）。
-// 地面上飛過房間上方時，會被天花板（碰撞方塊）擋住，只有洞口那裡掉得下去
-function groundHeightAt(x, z) {
-  if (inRoomXZ(x, z)) return inPoolXZ(x, z) ? POOL.water_y : POOL.floor_y;
+// 地面高度：在地底廠房裡是走道的地板（冷卻池裡是水面）。
+// 廠房很大，地面上也有很大一片在它的正上方，所以要看高度 y：在天花板以下才算地底（沒給 y 就當作在地底）。
+// 洞口例外：那裡的地面挖空了，往下就是豎井和廠房，不管多高都要能往下飛
+function groundHeightAt(x, z, y) {
+  if (inRoomXZ(x, z) && (y === undefined || y < POOL.ceiling_y + 0.5 || inHoleXZ(x, z))) return inPoolXZ(x, z) ? POOL.water_y : POOL.floor_y;
   return terrainHeightAt(x, z);
 }
 function terrainHeightAt(x, z) {
@@ -1272,7 +1304,7 @@ function resolveCollisions(p, radius) {
       }
     }
   }
-  const floor = groundHeightAt(p[0], p[2]) + CONFIG.flight.groundClearance;
+  const floor = groundHeightAt(p[0], p[2], p[1]) + CONFIG.flight.groundClearance;
   if (p[1] < floor) { p[1] = floor; normals.push([0, 1, 0]); }
   return normals;
 }
@@ -1450,7 +1482,7 @@ function youngPickGoal(y) {
     const g = [y.pos[0] + Math.sin(a) * d, y.pos[1] + (Math.random() * 3 - 1.2), y.pos[2] + Math.cos(a) * d];
     const under = inChamber(y.pos);
     if (under && !inRoomXZ(g[0], g[2])) continue;
-    const floor = groundHeightAt(g[0], g[2]) + 1.2;
+    const floor = groundHeightAt(g[0], g[2], g[1]) + 1.2;
     g[1] = Math.max(g[1], floor);
     g[1] = Math.min(g[1], under ? POOL.ceiling_y - 1.2 : FL.ceilingY - 2);
     const q = g.slice();
@@ -1494,7 +1526,7 @@ function updateYoung(dt) {
     y.pos[1] += y.vy * dt;
     const r = 0.95 * y.scale;
     resolveCollisions(y.pos, r);
-    y.pos[1] = Math.max(y.pos[1], groundHeightAt(y.pos[0], y.pos[2]) + r + 0.15);
+    y.pos[1] = Math.max(y.pos[1], groundHeightAt(y.pos[0], y.pos[2], y.pos[1]) + r + 0.15);
     y.pos[1] = Math.min(y.pos[1], FL.ceilingY);
   }
 }
@@ -2120,7 +2152,7 @@ function updateAmbient(dt) {
   const u = (c - amb.gustAt) / amb.gustLen;                // 這一陣風吹到哪裡了（0 開始 → 1 結束）
   const shape = u > 0 && u < 1 ? Math.pow(Math.sin(Math.PI * u), 1.5) * (0.85 + 0.15 * Math.sin(c * 2.3)) : 0;
   const gust = shape * amb.gustPower;
-  const height = clamp01((flight.pos[1] - groundHeightAt(flight.pos[0], flight.pos[2])) / 20);
+  const height = clamp01((flight.pos[1] - groundHeightAt(flight.pos[0], flight.pos[2], flight.pos[1])) / 20);
   const wind = under ? 0 : SND.wind * gust * lerp(1, SND.windHigh, height);
   sound.stats.wind = wind;
   // 樹葉：有風才響（和風一起變大變小），地底沒有
@@ -2141,13 +2173,16 @@ function updateAmbient(dt) {
     const near = LANDMARKS.filter((m) => m.kind >= 1 && m.kind <= 3 && Math.hypot(m.at[0] - flight.pos[0], m.at[2] - flight.pos[2]) < 45);
     let pos;
     if (near.length) { const m = near[Math.floor(Math.random() * near.length)]; pos = [m.look[0], m.look[1] + 1, m.look[2]]; }
-    else { const a = Math.random() * Math.PI * 2; pos = [flight.pos[0] + Math.sin(a) * 15, groundHeightAt(flight.pos[0], flight.pos[2]) + 3, flight.pos[2] + Math.cos(a) * 15]; }
+    else { const a = Math.random() * Math.PI * 2; pos = [flight.pos[0] + Math.sin(a) * 15, groundHeightAt(flight.pos[0], flight.pos[2], flight.pos[1]) + 3, flight.pos[2] + Math.cos(a) * 15]; }
     playCreak(pos, gust);
     amb.nextCreak = c + lerp(SND.creakEvery[0], SND.creakEvery[1], Math.random()) * (1.3 - 0.6 * gust);
   }
   // 滴水：只在地底
   if (under && c >= amb.nextDrip) {
-    const x = lerp(POOL.pool[0], POOL.pool[1], Math.random()), z = lerp(POOL.pool[2], POOL.pool[3], Math.random());
+    // 在牠附近 25 公尺內的池子裡滴（池子很大，太遠的聽不到）
+    const a = Math.random() * Math.PI * 2, r = 3 + Math.random() * 22;
+    const x = clamp(flight.pos[0] + Math.cos(a) * r, POOL.pool[0] + 0.5, POOL.pool[1] - 0.5);
+    const z = clamp(flight.pos[2] + Math.sin(a) * r, POOL.pool[2] + 0.5, POOL.pool[3] - 0.5);
     playDrip([x, POOL.water_y, z]);
     // 偶爾連著滴兩下（第二下隔一點點、從別的地方）；不然就等久一點
     amb.nextDrip = !amb.pairDone && Math.random() < SND.dripPair ? c + 0.3 + Math.random() * 0.6 : c + lerp(SND.dripEvery[0], SND.dripEvery[1], Math.random());
@@ -2385,7 +2420,7 @@ function updateBrain(dt) {
     const d = sub(brain.look, flight.pos);
     const diff = wrapAngle(Math.atan2(d[0], d[2]) - flight.heading);
     // 停下來時慢慢降到離下面的東西（地面、車頂、牆頂）約 2 公尺，孢子才落得到，在那裡長出真菌
-    const below = Math.min(rayClearance(flight.pos, [0, -1, 0], 30), flight.pos[1] - groundHeightAt(flight.pos[0], flight.pos[2]));
+    const below = Math.min(rayClearance(flight.pos, [0, -1, 0], 30), flight.pos[1] - groundHeightAt(flight.pos[0], flight.pos[2], flight.pos[1]));
     const sink = Math.max(0, below - AU.sowHeight);
     brain.input = { fwd: 0, turn: clamp1(diff * 1.5) * 0.6, climb: -clamp1(sink / 1.5) * 0.6 };
     // 在冷卻池邊、可以分裂的時候：分裂（繁殖）；只差一點體力的話，就在池邊休息到夠了
@@ -2761,7 +2796,7 @@ function updateSpores(t, dt, pose) {
     sp.v[2] += Math.cos(t * 0.6 + sp.seed * 17) * 0.05 * dt;
     for (let a = 0; a < 3; a++) { sp.v[a] *= damp; sp.p[a] += sp.v[a] * dt; }
     // FIXED(D07): 除了地面，也會停在屋頂、樓板、牆面上（用分格表只檢查附近的方塊）
-    const g = groundHeightAt(sp.p[0], sp.p[2]);
+    const g = groundHeightAt(sp.p[0], sp.p[2], sp.p[1]);
     let land = sp.p[1] <= g ? [0, 1, 0] : null;
     if (land) sp.p[1] = g;
     else land = pushSporeOut(sp.p);
@@ -2868,7 +2903,7 @@ function rayClearance(o, dir, want, forCamera = false) {
   // 圓柱（煙囪、冷卻塔）和地面：沿著線一小段一小段檢查
   for (let s = 0.4; s < best; s += 0.25) {
     const p = [o[0] + dir[0] * s, o[1] + dir[1] * s, o[2] + dir[2] * s];
-    let hit = p[1] < groundHeightAt(p[0], p[2]) + CAM_MARGIN;
+    let hit = p[1] < groundHeightAt(p[0], p[2], p[1]) + CAM_MARGIN;
     if (!hit && COL) {
       for (const c of COL.cyls) {
         const y = p[1] - c.base[1];
@@ -3116,8 +3151,19 @@ function frame(now) {
       gl.uniform3f(eu.u_poolLightPos, (POOL.pool[0] + POOL.pool[1]) / 2, POOL.water_y + 1.5, (POOL.pool[2] + POOL.pool[3]) / 2);
       const breathe = 0.9 + 0.1 * Math.sin(t * 0.6);
       gl.uniform3fv(eu.u_poolLight, CONFIG.coolingPool.light.map((x) => x * breathe));
+      const CP = CONFIG.coolingPool;
+      gl.uniform4f(eu.u_pool, ...POOL.pool);
+      gl.uniform1f(eu.u_waterY, POOL.water_y);
+      gl.uniform1f(eu.u_basinY, POOL.basin_y);
+      gl.uniform1f(eu.u_absorb, CP.absorb);
+      gl.uniform3fv(eu.u_deep, CP.deep);
+      gl.uniform3fv(eu.u_bottomGlow, CP.bottomGlow.map((x) => x * breathe));
+      gl.uniform3fv(eu.u_lamps, CP.lamps);
+      gl.uniform1f(eu.u_caveFog, CP.fog);
+      gl.uniform3fv(eu.u_caveFogColor, CP.fogColor);
     } else {
       gl.uniform4f(eu.u_room, 1, 0, 1, 0);
+      gl.uniform4f(eu.u_pool, 1, 0, 1, 0);
     }
     gl.uniform1f(eu.u_fogDensity, E.fogDensity);
     gl.uniform3fv(eu.u_corePos, corePos);
@@ -3159,6 +3205,9 @@ function frame(now) {
     gl.uniform1f(wu.u_y, POOL.water_y);
     gl.uniform3fv(wu.u_camPos, eye);
     gl.uniform3fv(wu.u_glow, CONFIG.coolingPool.glow);
+    gl.uniform1f(wu.u_clear, CONFIG.coolingPool.clear);
+    gl.uniform1f(wu.u_fogD, CONFIG.coolingPool.fog);
+    gl.uniform3fv(wu.u_fogC, CONFIG.coolingPool.fogColor);
     gl.uniform3fv(wu.u_corePos, corePos);
     gl.uniform3fv(wu.u_coreColor, colors.core);
     gl.uniform1f(wu.u_coreI, pose.coreI);
@@ -3286,7 +3335,7 @@ function spawnStartYoung() {
   for (let k = 0; k < BR.startYoung && eggs.length + young.length < BR.maxOffspring; k++) {
     const a = flight.heading + Math.PI * 0.6 + k * 1.3;          // 在成體的側前方，每多一隻換個方向
     const p = [flight.pos[0] + Math.sin(a) * 2.5, flight.pos[1] + 0.4, flight.pos[2] + Math.cos(a) * 2.5];
-    p[1] = Math.max(p[1], groundHeightAt(p[0], p[2]) + 1.2);
+    p[1] = Math.max(p[1], groundHeightAt(p[0], p[2], p[1]) + 1.2);
     resolveCollisions(p, 0.6);                                     // 不要卡在東西裡
     young.push({ pos: p, heading: flight.heading, age: BR.growTime, scale: BR.youngScale, born: p.slice(), goal: null });
   }

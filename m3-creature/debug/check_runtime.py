@@ -274,7 +274,7 @@ CHECKS = [
     for (let i = 0; i < thin.length; i += Math.max(1, Math.floor(thin.length / 120))) {
       const b = thin[i];
       const side = b.ax[b.h.indexOf(Math.min(...b.h))];
-      const p = [b.c[0] + side[0] * 2.5, Math.max(b.c[1], groundHeightAt(b.c[0], b.c[2]) + 2), b.c[2] + side[2] * 2.5];
+      const p = [b.c[0] + side[0] * 2.5, Math.max(b.c[1], groundHeightAt(b.c[0], b.c[2], b.c[1]) + 2), b.c[2] + side[2] * 2.5];
       resolveCollisions(p, FL.collisionRadius);
       flight.pos = p.slice(); cam.target = p.slice(); cam.distance = 6.4; cam.pitch = 0.22; cam.actual = 6.4;
       let prev = 6.4, snapped = false;
@@ -285,7 +285,10 @@ CHECKS = [
         prev = cam.actual;
       }
       // 那一圈裡，如果附近剛好有真的牆，被拉近是對的：只算「沒有牆也被拉近」的情況
-      const realWall = COL.boxes.some((w) => !w.cameraIgnores && Math.hypot(w.c[0] - p[0], w.c[2] - p[2]) < w.r + 6.4);
+      // 用「到方塊表面的真正距離」：地底廠房的屋頂是一塊很大的板子，用外接圓半徑會把整片地面都當成牆旁邊
+      const boxDist = (w) => { const d = [p[0] - w.c[0], p[1] - w.c[1], p[2] - w.c[2]]; let s = 0;
+        for (let k = 0; k < 3; k++) { const e = Math.max(Math.abs(d[0] * w.ax[k][0] + d[1] * w.ax[k][1] + d[2] * w.ax[k][2]) - w.h[k], 0); s += e * e; } return Math.sqrt(s); };
+      const realWall = COL.boxes.some((w) => !w.cameraIgnores && boxDist(w) < 6.4);
       if (snapped && !realWall) snaps++;
       if (!realWall) { tested++; closest = Math.min(closest, cam.actual); }
     }
@@ -403,7 +406,7 @@ CHECKS = [
       for (let i = 0; i < sec * 60; i++) { updateAmbient(1 / 60); w = Math.max(w, sound.stats.wind); if (sound.stats.wind > 0.005) on++; lv = Math.max(lv, sound.stats.leaves); if (sound.stats.wind === 0 && (sound.stats.leaves > 0 || sound.stats.groundLeaves > 0)) bad++; gl = Math.max(gl, sound.stats.groundLeaves); rmin = Math.min(rmin, sound.stats.rumble); rsum += sound.stats.rumble; mc = Math.max(mc, sound.stats.machine); }
       return { creaks: sound.stats.creaks, drips: sound.stats.drips, wind: w, windy: on / (sec * 60), leaves: lv, leavesWithoutWind: bad, ground: gl, rumbleMin: rmin, rumble: rsum / (sec * 60), machine: mc };
     };
-    const g = groundHeightAt(0, 0);
+    const g = groundHeightAt(0, 0, 50);   // 給高度：(0, 0) 正好在地底廠房的正上方，要的是地面
     const low = stay([0, g + 1, 0], 90), high = stay([0, g + 20, 0], 12);
     const cx = (POOL.pool[0] + POOL.pool[1]) / 2, cz = (POOL.pool[2] + POOL.pool[3]) / 2;
     const cave = stay([cx, POOL.water_y + 1.5, cz], 30);

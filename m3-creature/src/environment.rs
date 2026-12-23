@@ -235,8 +235,8 @@ pub fn ground_height(cfg: &EnvironmentConfig, x: f32, z: f32) -> f32 {
     let rough = smoothstep(cfg.flat_radius, cfg.flat_radius * 2.2, r);
     let hills = (fbm(x * 0.025, z * 0.025, seed) - 0.45) * 3.2;
     let bumps = (fbm(x * 0.15, z * 0.15, seed + 7) - 0.5) * 0.35;
-    // 冷卻池上方和附近整平（地底房間的天花板是平的）
-    let near_pool = smoothstep(4.0, 14.0, cooling_pool::layout(cfg).dist_to_room(x, z));
+    // 洞口附近整平（地底廠房在很深的地方，只有洞口那裡要和豎井接得起來）
+    let near_pool = smoothstep(4.0, 14.0, cooling_pool::layout(cfg).dist_to_hole(x, z));
     cfg.ground_y + rough * near_pool * (hills + bumps)
 }
 
