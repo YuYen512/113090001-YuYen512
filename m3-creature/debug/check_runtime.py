@@ -407,9 +407,9 @@ CHECKS = [
     const low = stay([0, g + 1, 0], 90), high = stay([0, g + 20, 0], 12);
     const cx = (POOL.pool[0] + POOL.pool[1]) / 2, cz = (POOL.pool[2] + POOL.pool[3]) / 2;
     const cave = stay([cx, POOL.water_y + 1.5, cz], 30);
-    info.地面90秒 = `最大的風 ${low.wind.toFixed(2)}、有風的時間 ${(low.windy * 100).toFixed(0)}%、最大的樹葉聲 ${low.leaves.toFixed(2)}、最大的落葉草叢 ${low.ground.toFixed(2)}、轟鳴最小 ${low.rumbleMin.toFixed(3)}、沒風卻有樹葉聲 ${low.leavesWithoutWind} 格、嘎吱 ${SND.creak === 0 ? '關掉' : low.creaks + ' 次'}、滴水 ${low.drips} 次`;
+    info.地面90秒 = `最大的風 ${low.wind.toFixed(2)}、有風的時間 ${(low.windy * 100).toFixed(0)}%、最大的樹葉聲 ${low.leaves.toFixed(2)}、最大的落葉草叢 ${low.ground.toFixed(2)}、轟鳴最小 ${low.rumbleMin.toFixed(3)}、沒風卻有樹葉聲 ${low.leavesWithoutWind} 格、嘎吱 ${SND.creak === 0 ? '關掉' : low.creaks + ' 次'}、滴水 ${SND.drip === 0 ? '關掉' : low.drips + ' 次'}`;
     info.高空 = `最大的風 ${high.wind.toFixed(2)}`;
-    info.地底30秒 = `風 ${cave.wind.toFixed(2)}、樹葉 ${cave.leaves.toFixed(2)}、落葉草叢 ${cave.ground.toFixed(2)}、轟鳴 ${cave.rumble.toFixed(3)}（地面 ${low.rumble.toFixed(3)}）、機器 ${cave.machine.toFixed(3)}（地面 ${low.machine.toFixed(3)}）、嘎吱 ${cave.creaks} 次、滴水 ${cave.drips} 次`;
+    info.地底30秒 = `風 ${cave.wind.toFixed(2)}、樹葉 ${cave.leaves.toFixed(2)}、落葉草叢 ${cave.ground.toFixed(2)}、轟鳴 ${cave.rumble.toFixed(3)}（地面 ${low.rumble.toFixed(3)}）、機器 ${cave.machine.toFixed(3)}（地面 ${low.machine.toFixed(3)}）、嘎吱 ${cave.creaks} 次、滴水 ${SND.drip === 0 ? '關掉（地底照樣會排時間，只是不出聲）' : cave.drips + ' 次'}`;
     // 真的打開聲音跑一下：建立聲音線路、嘎吱、滴水都不能出錯
     let err = '';
     try { soundOn(); flight.pos = [0, g + 1, 0]; for (let i = 0; i < 120; i++) updateAmbient(1 / 60);
