@@ -1383,7 +1383,7 @@ const offspringEl = document.getElementById('offspring');
 const lifeEl = document.getElementById('lifeText');
 const radEl = document.getElementById('radText');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-40';
+const VIEWER_VERSION = '20261224-41';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
@@ -3316,6 +3316,11 @@ function crownBlocks(from, to) {
     const q = [from[0] + d[0] * t, from[1] + d[1] * t, from[2] + d[2] * t];
     if (Math.hypot(...sub(q, c)) < 3.2) return true;
   }
+  // 樹幹也會擋（樹冠下面那一段）：視線上每隔 0.5 公尺看一下，離樹幹 0.9 公尺內就算擋住
+  for (let t = 0.2; t <= L; t += 0.5) {
+    const q = [from[0] + d[0] * t / L, from[1] + d[1] * t / L, from[2] + d[2] * t / L];
+    for (const c of TREE_CROWNS) if (q[1] < c[1] && Math.hypot(q[0] - c[0], q[2] - c[2]) < 0.9) return true;
+  }
   return false;
 }
 // 從想要的角度開始，左右輪流試，找第一個看得到牠（沒被樹冠、牆擋住）的角度
@@ -3369,7 +3374,7 @@ const TOUR = [
       if (!tour.called && u > 1.5) { tour.called = true; playCall(corePosNow); }
       tour.cam = { yaw: flight.heading + 1.4 + u * 0.02, pitch: 0.2, dist: 6.5 };
       return u < 8 ? '成體叫一聲呼喚幼體，\n幼體回應之後飛回成體身邊'
-        : '幼體依偎在成體的翅膀下，\n尾巴碰尾巴：成體把光分給幼體';
+        : '幼體依偎在成體的翅膀下，\n尾巴碰尾巴：成體把能量分給幼體';
     } },
   { name: '地底冷卻池：輻射與繁殖', dur: 30, fadeIn: true, enter() {
       lightEnergy = 0.4; poolReturn = null; jumpToPool(); poolReturn = null; tour.bred = false; tour.egg = null;
@@ -3564,11 +3569,31 @@ function tourSpots() {
   resolveCollisions(rest, FL.collisionRadius);
   let restYaw = 0, rb = -1;                              // 死去時鏡頭從哪個方向看（找一個沒被牆擋住的方向）
   for (let k = 0; k < 16; k++) { const a = k / 16 * Math.PI * 2, c = rayClearance(rest, [Math.sin(a) * 0.85, 0.52, Math.cos(a) * 0.85], 6, true); if (c > rb) { rb = c; restYaw = a; } }
+  // FIXED(D48): 起風那一段要在真正空曠的地方（使用者：停下來漂浮那一幕被樹擋住了）：
+  //   找附近離每一棵樹都夠遠（9 公尺以上）的空地；風停後往也是空曠的方向飛走
+  function windSpot() {
+    const treeGap = (p) => Math.min(...TREE_CROWNS.map((c) => Math.hypot(c[0] - p[0], c[2] - p[2])));
+    let best = null, bestGap = -1;
+    for (let d = 8; d <= 34 && bestGap < 9; d += 3) for (let k = 0; k < 24; k++) {
+      const p = around(face + k / 24 * Math.PI * 2, d, 3.2);
+      if (POOL && inChamber(p)) continue;
+      const g = treeGap(p);
+      if (g > bestGap) { bestGap = g; best = p; }
+    }
+    let endBest = null, endGap = -1, endYaw = 0;
+    for (let k = 0; k < 12; k++) {
+      const a = k / 12 * Math.PI * 2, q = [best[0] + Math.sin(a) * 8, 0, best[2] + Math.cos(a) * 8];
+      q[1] = tourGround(q[0], q[2]) + 3.2; resolveCollisions(q, FL.collisionRadius);
+      const g = treeGap(q);
+      if (g > endGap) { endGap = g; endBest = q; endYaw = a; }
+    }
+    return { wind: best, windEnd: endBest, windHeading: endYaw };
+  }
   return {
     rest, restYaw,
     face, p0: O.slice(), flyRoute, ruin: [ruin[0], Math.max(ruin[1], tourGround(ruin[0], ruin[2]) + 3), ruin[2]],
     sow, sowLow: [sow[0], tourGround(sow[0], sow[2]) + 1.6, sow[2]],
-    wind: around(face + Math.PI * 0.5, 5, 3.2), windEnd: around(face - Math.PI * 0.5, 7, 3.2), windHeading: face - Math.PI * 0.5 + Math.PI,
+    ...windSpot(),
     tree, treeOut, treeYaw: toOpen,
     treeView() { const yaw = toOpen - 0.25, pitch = 0.08; return { look: flight.pos.slice(), eye: [flight.pos[0] + Math.sin(yaw) * Math.cos(pitch) * 6, flight.pos[1] + Math.sin(pitch) * 6, flight.pos[2] + Math.cos(yaw) * Math.cos(pitch) * 6] }; },
   };
