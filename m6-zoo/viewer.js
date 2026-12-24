@@ -1369,7 +1369,7 @@ const offspringEl = document.getElementById('offspring');
 const lifeEl = document.getElementById('lifeText');
 const radEl = document.getElementById('radText');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-33';
+const VIEWER_VERSION = '20261224-34';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
@@ -3236,7 +3236,7 @@ const TOUR = [
       tourTime(21.5, 21.6, u, 20); tourHover();
       // 在四周空曠的地方，鏡頭保持距離慢慢繞一圈（使用者：不要突然靠太近）
       tour.cam = { yaw: tour.spots.face + 0.4 + Math.min(1, u / 16) * Math.PI * 2, pitch: 0.12, dist: tourEase(6, 5, smooth(Math.min(1, u / 16))), fixed: true };
-      return u < 10 ? '這是我的物種：半透明的水滴形身體，\n裡面是發光的核心，和像血管一樣的菌絲'
+      return u < 10 ? '這是我的生物：半透明的水滴形身體，\n裡面是發光的核心，和像血管一樣的菌絲'
         : '翅膀上有光點和小菌絲，後面有長長的尾巴；\n核心的光會一亮一暗地脈動';
     } },
   { name: '飛行與漂浮', dur: 26, enter() { tour.wp = 0; tour.speedMul = 2.2; },
