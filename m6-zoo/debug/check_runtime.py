@@ -47,6 +47,7 @@ window.__t = {
             // 生命循環、天氣回到預設（檢查跑很久，不要中途自己下雨、自己老死）
             life.stage = 'alive'; life.age = 0; life.fast = false; life.scale = 1; life.heir = null; life.t = 0; remains.length = 0;
             weather.target = 0; weather.rain = 0; weather.wet = 0; weather.next = 1e9; lightEnergy = 0.8;
+            if (tour.active || tour.done) { tour.active = false; tour.done = false; tour.input = null; tour.cam = null; tour.camTarget = null; tourSay(''); } life.noHandover = false;
             sleepBlend = 0;   // FIXED(D36): 前一項讓牠睡著的話，這個值只有畫面更新時才會變回來；不歸零，後面直接呼叫 updateFlight 的檢查會以為牠還在睡
             setMode('fly'); },
 };
@@ -623,6 +624,25 @@ CHECKS = [
     __t.reset(); flight.pos = [0, 0, 0];
     const ok = rainUp > 0.95 && states.has('rain') && hid && folded && dist < 1.6 && youngGoesToShelter && glErr === 0 && cameOut;
     return { ok, info: { 雨量: rainUp.toFixed(2), 經過的狀態: [...states].join('→'), 離躲雨點: dist.toFixed(2), 翅膀收起來: folded, 幼體也去躲: youngGoesToShelter, glError: glErr, 雨停出來: cameOut } };
+  }"""),
+("D39", "一鍵導覽（V）：11 段依序走完（一晚 → 白天 → 晚上），每段都有字幕；最後停在倒下、長出真菌，不換下一代；中途按 V 可以停止", """async () => {
+    __t.reset(); remains.length = 0;
+    const gen0 = life.gen;
+    const seen = new Set(), caps = new Set(), hours = [];
+    startTour();
+    const sim = (sec) => { for (let i = 0; i < sec * 30; i++) { const dt = 1 / 30, t = i * dt;
+      updateTour(dt); updateBrain(dt); updateFlight(t, dt); updateStamina(dt); updateDayNight(dt); updateWeather(dt); updateRadiation(dt); updateLife(dt); updateFungi(dt); updateBreeding(dt);
+      const raw = animate(t, dt); updateShare(dt, raw); const pose = lifePose(raw, t); lastAdultPose = pose; lastAdultCore = flight.pos.slice(); updateSpores(t, dt, pose); updateAmbient(dt); updateRemains(dt);
+      if (tour.active) { seen.add(tour.i); caps.add(tourCaption.textContent); if (i % 30 === 0) hours.push(Math.round(dayClock.phase * 24)); } } };
+    const total = TOUR.reduce((a, s) => a + s.dur, 0);
+    sim(total + 3);
+    const end = { 走過幾段: seen.size, 字幕幾句: caps.size, 結束: tour.done, 狀態: life.stage, 代: life.gen, 字幕還在: tourCaption.style.display === 'block', 有雨也停了: weather.rain < 0.05, 經過白天: hours.some((h) => h >= 8 && h <= 16) };
+    // 再按一次 V：從頭開始；中途再按 V：停止
+    toggleTour(); const restarted = tour.active && tour.i === 0 && life.stage === 'alive';
+    sim(3); toggleTour(); const stopped = !tour.active && tourCaption.style.display === 'none' && !dayClock.frozen;
+    __t.reset(); flight.pos = [0, 0, 0]; fungi.length = 0;
+    const ok = end.走過幾段 === TOUR.length && end.字幕幾句 >= 15 && end.結束 && end.狀態 === 'passing' && end.代 === gen0 && end.字幕還在 && end.經過白天 && restarted && stopped;
+    return { ok, info: { ...end, 重看: restarted, 中途停止: stopped, 總長秒數: total } };
   }"""),
 ]
 

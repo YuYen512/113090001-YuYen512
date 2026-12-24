@@ -1369,7 +1369,7 @@ const offspringEl = document.getElementById('offspring');
 const lifeEl = document.getElementById('lifeText');
 const radEl = document.getElementById('radText');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-28';
+const VIEWER_VERSION = '20261224-29';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
@@ -1410,6 +1410,8 @@ makeCollapsible(keysFolder, keysFolder.querySelector('.folder-title'));
 const keys = new Set();
 const CONTROL_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'ShiftLeft', 'ShiftRight'];
 window.addEventListener('keydown', (e) => {
+  if (e.code === 'KeyV') { if (!e.repeat) toggleTour(); return; }             // 一鍵導覽
+  if (tour.active) return;                                                    // 導覽中不理其他按鍵
   brainHandOver();                               // 你一按鍵，就換回你來操控
   // FIXED(D03): 長按 M 時，按鍵自動重複（e.repeat）不再切換飛行／漂浮
   if (e.code === 'KeyY') { if (!e.repeat) toggleRain(); return; }              // 下雨／停雨
@@ -2809,6 +2811,7 @@ function startGoing(state, goal, look, label) {
 function updateBrain(dt) {
   brain.idle += dt;
   if (life.stage !== 'alive') { brain.input = dyingInput(); brain.state = 'manual'; return; }   // 臨終：不再聽按鍵，慢慢降下來
+  if (tour.active) { brain.input = tour.input; return; }    // 導覽中：動作由導覽決定
   if (brain.disabled || !AU.enabled) { brain.input = null; return; }
   if (split) { brain.input = null; return; }                // 分裂的時候不動
   if (mode === 'sleep') { brain.input = null; if (brain.state !== 'hidden') brain.state = 'manual'; return; }
@@ -2960,7 +2963,7 @@ function radiationText(rad) {
 //  沒有孩子的話，那片真菌裡會長出一隻新的幼體。按 G 可以讓牠快速變老。
 // ---------------------------------------------------------------------
 const LF = CONFIG.life;
-const life = { age: 0, gen: 1, fast: false, stage: 'alive', t: 0, scale: 1, heir: null, bloom: null, deaths: 0 };
+const life = { age: 0, gen: 1, fast: false, stage: 'alive', t: 0, scale: 1, heir: null, bloom: null, deaths: 0, noHandover: false };
 const lifeFrac = () => Math.min(1, life.age / LF.lifespanDays);
 const oldness = () => smooth(Math.max(0, Math.min(1, (lifeFrac() - LF.oldAt) / (1 - LF.oldAt))));   // 0 年輕 → 1 很老
 function lifeText() {
@@ -3059,7 +3062,7 @@ function updateLife(dt) {
     bloomAt(life.bloom);
     breedMsg = { text: '光熄了……地上慢慢長出真菌', until: breedClock + 4 };
   } else if (life.stage === 'passing' && life.t >= LF.passTime) {
-    handOver();
+    if (!life.noHandover) handOver();                      // 導覽的結尾：停在倒下的畫面，不換下一代
   }
 }
 // 臨終：慢慢降到地面附近，停在那裡
@@ -3124,6 +3127,278 @@ function shelterNear(p) {
     if (d < bd) { bd = d; best = s; }
   }
   return best;
+}
+
+// ---------------------------------------------------------------------
+//  一鍵導覽（按 V）：老師要我們做一個快捷鍵，一鍵展示這個生物的外貌、習性和所有功能
+//  順序和時間是使用者決定的（一晚 → 一個白天 → 再到晚上，大約 3 分鐘）：
+//    1 牠的樣子（21:30）→ 2 飛行與漂浮 → 3 散播孢子、長出真菌 → 4 呼喚與分光
+//    → 5 地底冷卻池：輻射與繁殖（23:00～00:30）→ 6 起風（01:00）→ 7 下雨（01:30～03:00）
+//    → 8 天快亮，飛去樹冠下倒掛睡覺（05:30～06:30）→ 9 牠睡覺時，鏡頭去看整個世界（白天 07:00～17:00）
+//    → 10 傍晚回到牠身邊，天黑醒來（～19:00）→ 11 一生的結尾：變老、掉到地上、光熄滅、長出真菌（停在這裡，不換下一代）
+//  導覽時：牠的動作由導覽決定（不聽其他按鍵），時間由導覽控制（面板上的時鐘會快轉），畫面下方有字幕。
+//  再按一次 V：中途停止（回到一般操作）；看完之後按 V：從頭再看一次。
+// ---------------------------------------------------------------------
+const tour = { active: false, done: false, i: 0, u: 0, input: null, cam: null, camTarget: null, home: null, spots: {} };
+const tourCaption = (() => {
+  const el = document.createElement('div');
+  el.id = 'tourCaption';
+  el.style.cssText = 'position:fixed;left:50%;bottom:28px;transform:translateX(-50%);max-width:min(820px,86vw);padding:10px 18px;' +
+    'border-radius:10px;background:rgba(12,16,18,0.72);color:#eef6f4;font:16px/1.55 system-ui,"PingFang TC","Microsoft JhengHei",sans-serif;' +
+    'text-align:center;pointer-events:none;display:none;letter-spacing:0.02em;backdrop-filter:blur(4px)';
+  document.body.appendChild(el);
+  return el;
+})();
+function tourSay(text) {
+  if (tourCaption.textContent !== text) tourCaption.textContent = text;
+  tourCaption.style.display = text ? 'block' : 'none';
+}
+const tourGround = (x, z, y) => groundHeightAt(x, z, y === undefined ? 5 : y);
+function tourPlace(p, heading) {
+  const q = p.slice(); resolveCollisions(q, FL.collisionRadius);
+  flight.pos = q; flight.speed = 0; flight.vy = 0; flight.turn = 0;
+  if (heading !== undefined) flight.heading = heading;
+  cam.target = q.slice();
+}
+function tourFly(goal) {
+  if (mode !== 'fly') setMode('fly');
+  tour.input = steerTo(route(goal)).input;
+  return Math.hypot(...sub(goal, flight.pos));
+}
+function tourHover() { if (mode !== 'hover' && mode !== 'sleep') setMode('hover'); tour.input = { fwd: 0, turn: 0, climb: 0 }; }
+function tourHoverAt(goal) {           // 在一個點附近漂浮（慢慢靠過去）
+  if (mode !== 'hover') setMode('hover');
+  const st = steerTo(goal);
+  tour.input = { fwd: st.input.fwd * 0.5, turn: st.input.turn, climb: st.input.climb };
+}
+function tourTime(h0, h1, u, dur, fastPart = 1) {
+  const k = smooth(Math.min(1, u / (dur * fastPart)));
+  dayClock.phase = (((h0 + (h1 - h0) * k) % 24) + 24) % 24 / 24;
+  dayClock.speed = (h1 - h0) / (dur * fastPart) > 0.03 && k < 1 ? DN.fastForward : 1;   // 面板上的時鐘顯示 ▸▸
+}
+const tourEase = (a, b, k) => a + (b - a) * k;
+// 樹冠的位置（大約是樹幹七成高的地方）：樹葉沒有碰撞形狀，鏡頭要自己避開
+const TREE_CROWNS = LANDMARKS.filter((m) => m.kind === 0).map((m) => m.look);
+function crownBlocks(from, to) {
+  const d = sub(to, from), L = Math.hypot(...d);
+  for (const c of TREE_CROWNS) {
+    const t = Math.max(0, Math.min(1, dot(sub(c, from), d) / (L * L)));
+    if (t * L < 1.2) continue;                                  // 牠自己躲的那棵樹的正下方不算
+    const q = [from[0] + d[0] * t, from[1] + d[1] * t, from[2] + d[2] * t];
+    if (Math.hypot(...sub(q, c)) < 3.2) return true;
+  }
+  return false;
+}
+// 從想要的角度開始，左右輪流試，找第一個看得到牠（沒被樹冠、牆擋住）的角度
+function clearYaw(target, yaw, pitch, dist) {
+  for (let k = 0; k <= 16; k++) {
+    const a = yaw + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 0.35;
+    const dir = [Math.sin(a) * Math.cos(pitch), Math.sin(pitch), Math.cos(a) * Math.cos(pitch)];
+    const eye = [target[0] + dir[0] * dist, target[1] + dir[1] * dist, target[2] + dir[2] * dist];
+    if (!crownBlocks(target, eye) && rayClearance(target, dir, dist, true) > dist * 0.8) return a;
+  }
+  return yaw;
+}
+function tourAngle(a, b, k) { return a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * k; }
+
+// 每一段：名稱、長度（秒）、開始時做什麼、每一幀做什麼（回傳字幕）
+const TOUR = [
+  { name: '牠的樣子', dur: 20, enter() { tourPlace(tour.spots.p0, tour.spots.face); tourHover(); },
+    step(u, dt) {
+      tourTime(21.5, 21.6, u, 20); tourHover();
+      tour.cam = { yaw: flight.heading + 0.4 + Math.min(1, u / 15) * Math.PI * 2, pitch: 0.12, dist: tourEase(6, 3.6, smooth(Math.min(1, u / 15))) };
+      return u < 10 ? '我的物種：半透明的水滴形身體，裡面是發光的核心，和像血管一樣的菌絲'
+        : '翅膀上有光點和小菌絲，尾巴有觸手；核心的光會一亮一暗地脈動';
+    } },
+  { name: '飛行與漂浮', dur: 15, enter() {},
+    step(u, dt) {
+      tourTime(21.6, 21.75, u, 15);
+      if (u < 7) tourFly(tour.spots.ruin); else if (u < 13) tourFly(tour.spots.sow); else tourHover();
+      tour.cam = { yaw: flight.heading + Math.PI + 0.5, pitch: 0.2, dist: 7 };
+      return u < 13 ? '牠在廢墟之間飛行：拍翅的時候，光會從核心沿著菌絲傳到翅尖' : '停下來的時候，牠會漂浮在空中';
+    } },
+  { name: '散播孢子、長出真菌', dur: 15, enter() { brain.state = 'linger'; },
+    step(u, dt) {
+      tourTime(21.75, 22.0, u, 15);
+      tourHoverAt(tour.spots.sowLow); brain.state = 'linger';
+      tour.cam = { yaw: flight.heading + 1.2, pitch: 0.5, dist: 6 };
+      return u < 7 ? '牠和真菌共生：牠幫真菌散播孢子，孢子慢慢飄落到地上' : '孢子落地的地方，長出發光的真菌';
+    } },
+  { name: '呼喚與分光', dur: 25, enter() {
+      brain.state = 'manual';
+      if (!young.length) spawnStartYoung();
+      young.forEach((y, k) => { const a = flight.heading + 2 + k; y.pos = [flight.pos[0] + Math.sin(a) * 9, flight.pos[1] + 1.5, flight.pos[2] + Math.cos(a) * 9]; y.goal = null; y.state = 'go'; });
+      tour.called = false;
+    },
+    step(u, dt) {
+      tourTime(22.0, 22.5, u, 25); tourHover();
+      if (!tour.called && u > 1.5) { tour.called = true; playCall(corePosNow); }
+      tour.cam = { yaw: flight.heading + 1.4 + u * 0.02, pitch: 0.2, dist: 6.5 };
+      return u < 8 ? '牠叫一聲呼喚孩子，孩子回應之後飛回牠身邊'
+        : '孩子依偎在翅膀下，尾巴碰尾巴：牠把光分給孩子';
+    } },
+  { name: '地底冷卻池：輻射與繁殖', dur: 30, enter() {
+      lightEnergy = 0.4; poolReturn = null; jumpToPool(); poolReturn = null; tour.bred = false; tour.egg = null;
+    },
+    step(u, dt) {
+      tourTime(23.0, 24.5, u, 30); tourHover(); stamina = 1;
+      if (!tour.bred && u > 11) {
+        tour.bred = true; breedCooldown = 0;
+        while (eggs.length + young.length >= BR.maxOffspring && young.length) young.pop();
+        tryBreed();
+      }
+      if (tour.bred && !tour.egg && !split && eggs.length) { tour.egg = eggs[eggs.length - 1]; tour.egg.hatchAt = tour.egg.age + 6; }   // 導覽時孵快一點
+      tour.cam = { yaw: flight.heading + Math.PI + 0.7, pitch: 0.18, dist: 5.5 };
+      return u < 11 ? '從洞口下到地底的冷卻池。這裡輻射很強：牠的光來自共生的真菌，真菌的能量來自輻射，所以牠的光慢慢變亮'
+        : u < 22 ? '在冷卻池邊，牠分裂出一顆卵，黏在池壁上' : '卵孵化了，新的幼體飛出來';
+    } },
+  { name: '起風', dur: 12, enter() { tourPlace(tour.spots.wind, tour.spots.face); tourHover(); tour.gust = false; },
+    step(u, dt) {
+      tourTime(1.0, 1.1, u, 12); tourHover();
+      if (!tour.gust && u > 1) { tour.gust = true; amb.gustAt = amb.clock; amb.gustLen = 10; amb.gustPower = 1; }
+      tour.cam = { yaw: flight.heading + 0.25, pitch: 0.12, dist: 5 };
+      return '起風了：牠把翅膀收到身體兩側，風停了再慢慢張開';
+    } },
+  { name: '下雨', dur: 25, enter() { weather.target = 1; weather.until = 1e9; weather.rain = Math.max(weather.rain, 0.5); },
+    step(u, dt) {
+      tourTime(1.5, 3.0, u, 25);
+      if (u < 17) {
+        weather.target = 1;
+        if (u < 3) tourHover();
+        else if (brain.state !== 'rainHide') { if (tourFly(tour.spots.shelter) < 0.9) brain.state = 'rainHide'; }
+        else tourHover();
+      } else {
+        weather.target = 0; weather.rain = Math.max(0, weather.rain - dt * 0.35);
+        if (weather.rain < 0.15) { brain.state = 'manual'; if (u > 19.5) tourFly(tour.spots.wind); else tourHover(); } else tourHover();
+      }
+      tour.cam = { yaw: tour.spots.face + Math.PI + 0.35 + u * 0.01, pitch: 0.06, dist: 6.5 };
+      return u < 17 ? `下雨了：牠飛到${tour.spots.where}躲雨，用翅膀把身體包成水滴形；雨水讓地上的真菌更亮` : '雨停了，牠張開翅膀飛出來';
+    } },
+  { name: '天亮：躲起來睡覺', dur: 15, enter() { brain.state = 'manual'; },
+    step(u, dt) {
+      tourTime(u < 4 ? 3.0 : 5.5, u < 4 ? 5.5 : 6.6, u < 4 ? u : u - 4, u < 4 ? 4 : 11);
+      if (mode !== 'sleep') {
+        if (tourFly(tour.spots.shelter) < 0.9 && u > 4) { tour.input = null; daySleep = true; brain.state = 'hidden'; setMode('sleep'); }
+      } else tour.input = { fwd: 0, turn: 0, climb: 0 };
+      tour.cam = { yaw: tour.spots.face + Math.PI - 0.3, pitch: 0.02, dist: 6 };
+      return `天快亮了：牠白天不活動，飛到${tour.spots.where}倒掛著睡覺，翅膀包住身體`;
+    } },
+  { name: '牠睡覺時的世界', dur: 25, enter() { tour.camTarget = flight.pos.slice(); },
+    step(u, dt) {
+      tourTime(7.0, 17.0, u, 25); tour.input = { fwd: 0, turn: 0, climb: 0 };
+      // 鏡頭的路線：樹林 → 公寓社區 → 飯店 → 核電廠（每一站：看哪裡、從哪個方向、多遠）
+      const K = tour.spots.views;
+      let a = K[0], b = K[0], k = 0, tt = 0;
+      for (let j = 0; j < K.length - 1; j++) { if (u >= K[j].at && u <= K[j + 1].at) { a = K[j]; b = K[j + 1]; k = smooth((u - a.at) / (b.at - a.at)); } }
+      if (u > K[K.length - 1].at) { a = b = K[K.length - 1]; }
+      tour.camTarget = [0, 1, 2].map((i) => tourEase(a.t[i], b.t[i], k));
+      tour.cam = { yaw: tourAngle(a.yaw, b.yaw, k), pitch: tourEase(a.pitch, b.pitch, k), dist: tourEase(a.dist, b.dist, k), snap: true };
+      tt = u;
+      return tt < 6 ? '牠睡覺的時候，世界是這個樣子：人類離開之後，樹木長滿了廢墟'
+        : tt < 15 ? '北邊是人類留下的公寓社區，廣場上是屋頂有標語鐵架的飯店'
+        : '南邊是核電廠：反應爐、紅白煙囪，和罩住 4 號反應爐的拱頂。牠的光，就來自這些輻射';
+    } },
+  { name: '傍晚醒來', dur: 10, enter() { tour.camTarget = null; },
+    step(u, dt) {
+      tourTime(17.0, 19.0, u, 10);
+      if (u > 6 && mode === 'sleep') { daySleep = false; brain.state = 'manual'; setMode('hover'); }
+      if (mode !== 'sleep') tourHoverAt(tour.spots.wind); else tour.input = { fwd: 0, turn: 0, climb: 0 };
+      tour.cam = { yaw: tour.spots.face + Math.PI + 0.3, pitch: 0.08, dist: 6 };
+      return u < 6 ? '傍晚，回到牠身邊' : '天黑了，牠醒來，繼續夜晚的生活';
+    } },
+  { name: '一生的結尾', dur: 30, enter() { life.noHandover = true; life.fast = false; tour.ageFrom = Math.max(life.age, LF.lifespanDays * 0.5); },
+    step(u, dt) {
+      tourTime(19.0, 19.5, u, 30);
+      if (life.stage === 'alive') {
+        life.age = Math.min(LF.lifespanDays, tourEase(tour.ageFrom, LF.lifespanDays, Math.min(1, u / 13)));
+        tourHoverAt(tour.spots.wind);
+      }
+      tour.cam = { yaw: tour.spots.face + Math.PI + 0.5 + u * 0.01, pitch: life.stage === 'alive' ? 0.15 : 0.35, dist: life.stage === 'alive' ? 6 : 5 };
+      return life.stage === 'alive' ? '牠慢慢變老：光越來越暗，飛得越來越慢'
+        : life.stage === 'dying' ? '臨終：光閃了幾下，牠掉到地上，翅膀垂下，光熄滅了'
+        : '地上慢慢長出真菌。真菌養育了牠，牠最後也回到了真菌';
+    } },
+];
+
+// 找導覽要用的地點：起點附近一棵有樹冠可以躲的大樹（家），和旁邊的空地
+function tourSpots() {
+  // 家：起點附近（45 公尺內）、周圍沒有樹冠的躲藏點。樹冠下的躲藏點四周都是葉子，鏡頭從哪個角度看都會被擋住
+  const sh = shelters().filter((s) => s.kind !== 2 && Math.hypot(s.at[0], s.at[2]) < 45 && s.at[1] - tourGround(s.at[0], s.at[2], s.at[1]) < 6);
+  const crowded = (s) => TREE_CROWNS.filter((c) => Math.hypot(c[0] - s.at[0], c[1] - s.at[1], c[2] - s.at[2]) < 9).length;
+  const home = sh.reduce((a, b) => (crowded(b) < crowded(a) || (crowded(b) === crowded(a) && Math.hypot(b.at[0], b.at[2]) < Math.hypot(a.at[0], a.at[2])) ? b : a), sh[0]);
+  const H = home.at;
+  const around = (ang, d, up) => { const p = [H[0] + Math.sin(ang) * d, 0, H[2] + Math.cos(ang) * d]; p[1] = tourGround(p[0], p[2]) + up; resolveCollisions(p, FL.collisionRadius); return p; };
+  // 找一個開闊的方向（四周沒有東西擋住）
+  let best = 0, bestClear = -1;
+  for (let k = 0; k < 12; k++) {
+    const a = k / 12 * Math.PI * 2, p = around(a, 8, 2.8);
+    const clear = rayClearance(p, [Math.sin(a), 0, Math.cos(a)], 12) + rayClearance(p, [0, 0.3, 1], 10);
+    if (clear > bestClear) { bestClear = clear; best = a; }
+  }
+  const face = best + Math.PI;                       // 從空地面向大樹
+  const ruins = LANDMARKS.filter((m) => m.kind === 3).map((m) => m.at).sort((a, b) => Math.hypot(a[0] - H[0], a[2] - H[2]) - Math.hypot(b[0] - H[0], b[2] - H[2]));
+  const ruin = ruins.find((r) => Math.hypot(r[0] - H[0], r[2] - H[2]) > 10 && Math.hypot(r[0] - H[0], r[2] - H[2]) < 28) || around(best + 1.2, 18, 4);
+  const sow = around(best + 0.5, 6, 3.2);
+  return {
+    where: home.kind === 0 ? '樹冠下' : '廢墟裡',
+    shelter: H.slice(), face, p0: around(best, 8, 2.8), ruin: [ruin[0], Math.max(ruin[1], tourGround(ruin[0], ruin[2]) + 3), ruin[2]],
+    sow, sowLow: [sow[0], tourGround(sow[0], sow[2]) + 1.6, sow[2]], wind: around(best, 6, 3),
+    views: [
+      { at: 0, t: [H[0], H[1] + 8, H[2]], yaw: face + 1.6, pitch: 0.35, dist: 45 },
+      { at: 5, t: [0, 12, 40], yaw: Math.PI + 0.25, pitch: 0.3, dist: 90 },
+      { at: 10, t: [0, 18, 190], yaw: Math.PI + 0.35, pitch: 0.22, dist: 95 },
+      { at: 13.5, t: [0, 12, 128], yaw: Math.PI + 0.2, pitch: 0.12, dist: 42 },
+      { at: 18, t: [-10, 30, -205], yaw: 0.15, pitch: 0.12, dist: 115 },
+      { at: 23, t: [-10, 30, -205], yaw: 0.32, pitch: 0.14, dist: 112 },
+      { at: 25, t: [-10, 30, -205], yaw: 0.36, pitch: 0.14, dist: 112 },
+    ],
+  };
+}
+
+function startTour() {
+  if (!soundOn()) {} else showSoundState();
+  tour.spots = tourSpots();
+  tour.active = true; tour.done = false; tour.i = 0; tour.u = 0; tour.camTarget = null;
+  keys.clear(); split = null;
+  life.stage = 'alive'; life.age = 0; life.t = 0; life.fast = false; life.scale = 1; life.heir = null; life.noHandover = true;
+  weather.target = 0; weather.rain = 0; weather.next = 1e9; exhausted = false; stamina = 1; daySleep = false;
+  dayClock.frozen = true;
+  if (mode === 'sleep') setMode('hover');
+  TOUR[0].enter();
+}
+function stopTour() {
+  tour.active = false; tour.done = false; tour.input = null; tour.cam = null; tour.camTarget = null;
+  life.noHandover = false;
+  dayClock.frozen = false; dayClock.speed = 1;
+  weather.next = weather.clock + lerp(WE.every[0], WE.every[1], Math.random());
+  brain.state = 'manual'; brain.input = null; brain.idle = 0;
+  tourSay('');
+}
+function toggleTour() {
+  if (tour.active) { stopTour(); breedMsg = { text: '導覽停止了', until: breedClock + 2 }; return; }
+  if (tour.done) { remains.length = 0; }
+  startTour();
+}
+function updateTour(dt) {
+  if (!tour.active) return;
+  const S = TOUR[tour.i];
+  tour.u += dt;
+  tourSay(S.step(tour.u, dt));
+  if (tour.cam && !tour.cam.snap) {                       // 看牠的時候：避開擋住視線的樹冠和牆（每半秒重新找一次）
+    tour.yawAt = (tour.yawAt || 0) - dt;
+    if (tour.yawAt <= 0 || tour.yawWant === undefined) { tour.yawAt = 0.5; tour.yawWant = clearYaw(flight.pos, tour.cam.yaw, tour.cam.pitch, tour.cam.dist); tour.yawBase = tour.cam.yaw; }
+    tour.cam.yaw = tour.yawWant + (tour.cam.yaw - tour.yawBase);
+  }
+  if (tour.cam) {                                         // 鏡頭慢慢轉到這一段要的角度
+    const k = tour.cam.snap ? ease(3, dt) : ease(1.2, dt);
+    cam.yaw = tourAngle(cam.yaw, tour.cam.yaw, k);
+    cam.pitch += (tour.cam.pitch - cam.pitch) * k;
+    cam.distance += (tour.cam.dist - cam.distance) * k;
+  }
+  if (tour.u >= S.dur) {
+    if (tour.i + 1 < TOUR.length) { tour.i++; tour.u = 0; TOUR[tour.i].enter(); }
+    else { tour.active = false; tour.done = true; tour.input = null; dayClock.speed = 1; }   // 停在最後的畫面（倒下、長出真菌），字幕留著
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -3594,7 +3869,8 @@ function updateFungi(dt) {
   for (let k = 0; k < fungi.length; k++) {
     const f = fungi[k];
     // 輻射越強長得越快；下雨時也長得比較好
-    const grow = FG.growSpeed * lerp(RAD.fungusGrowth[0], RAD.fungusGrowth[1], Math.min(1, f.rad || 0)) * (1 + 0.5 * weather.rain);
+    const grow = FG.growSpeed * lerp(RAD.fungusGrowth[0], RAD.fungusGrowth[1], Math.min(1, f.rad || 0)) * (1 + 0.5 * weather.rain)
+      * (tour.active ? 6 : 1);                             // 導覽時間很短：真菌長快一點，才看得到
     f.size += (f.target - f.size) * (1 - Math.exp(-grow * dt));
     const o = k * FUNGUS_FLOATS;
     fungusCpu[o] = f.p[0]; fungusCpu[o + 1] = f.p[1]; fungusCpu[o + 2] = f.p[2];
@@ -3663,7 +3939,8 @@ function rayClearance(o, dir, want, forCamera = false) {
 // FIXED(D04): 鏡頭會被牆擋住時自動拉近到牆前面，障礙物離開後再慢慢退回原本的距離
 function updateCamera(t, dt) {
   const k = ease(4, dt);
-  for (let a = 0; a < 3; a++) cam.target[a] += (flight.pos[a] - cam.target[a]) * k;
+  const follow = tour.camTarget || flight.pos;            // 導覽時鏡頭可以離開牠，去看別的地方
+  for (let a = 0; a < 3; a++) cam.target[a] += (follow[a] - cam.target[a]) * k;
   const dir = [Math.sin(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), Math.cos(cam.yaw) * Math.cos(cam.pitch)];
   const allowed = rayClearance(cam.target, dir, cam.distance, true);
   // 被擋住時立刻拉近（才不會看到牆裡面），沒被擋住時慢慢退回去（畫面才不會一直跳）
@@ -3808,6 +4085,7 @@ function frame(now) {
   resize();
   gl.viewport(0, 0, canvas.width, canvas.height);
 
+  updateTour(dt);
   updateBrain(dt);
   updateFlight(t, dt);
   updateStamina(dt);
@@ -3857,6 +4135,7 @@ function frame(now) {
   const fc = fungi.length + ' 片';
   if (fungusEl.textContent !== fc) fungusEl.textContent = fc;
   if (now / 1000 - wakeBlockedAt < 1.5) statusText = '太累了，叫不醒…';
+  if (tour.active || tour.done) statusText = `導覽 ${tour.i + 1}/${TOUR.length} · ${TOUR[tour.i].name}${tour.done ? '（按 V 重看）' : ''}`;
   if (statusEl.textContent !== statusText) statusEl.textContent = statusText;
   const pct = Math.round(stamina * 100);
   if (staminaText.textContent !== pct + '%') {
