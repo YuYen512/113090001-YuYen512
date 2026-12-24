@@ -1383,7 +1383,7 @@ const offspringEl = document.getElementById('offspring');
 const lifeEl = document.getElementById('lifeText');
 const radEl = document.getElementById('radText');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-43';
+const VIEWER_VERSION = '20261224-44';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
@@ -3808,6 +3808,7 @@ function wingIsClear(root, side, angle) {
 
 const WF0 = CONFIG.wingFold;
 let bodyOnGround = false;
+const deadWing = { r: -18, l: -18, set: false };   // 死去時兩片翅膀各自垂下的角度（碰到地面就抬高一點）
 let deadDrop = 0;                  // 死去時，畫面上的身體比飛行的位置低多少（鏡頭要跟著身體往下）
 function animate(t, dt) {
   // 在空中移動時一定是飛行姿態；停下來後回到選擇的模式
@@ -3913,8 +3914,29 @@ function animate(t, dt) {
   shareCalm += ((shareFx.y ? 1 : 0) - shareCalm) * ease(2, dt);
   const calm = 1 - 0.65 * shareCalm;
   // 死去：翅膀垂下來，攤在地上（往下 18 度；再垂一點會插進土裡）
-  const flapR = lerp(flapDeg * calm * (1 - WF.flapReduce * wingFold.r / deg(WF.maxDeg)), -18, dead);
-  const flapL = lerp(flapDeg * calm * (1 - WF.flapReduce * wingFold.l / deg(WF.maxDeg)), -18, dead);
+  // FIXED(D51): 垂下的翅膀不能插進地板（使用者：去世時翅膀跑到地板裡面，應該要在地板上）。
+  //   牠側躺著，低的那一邊翅膀容易插進地面、或碰到地上的瓦礫：檢查翅膀的三個點（翅尖、前緣、後緣），
+  //   哪一點低於正下方的地面，就把那片翅膀往上抬（每次 2 度），直到整片都在地面上；角度慢慢變，不會跳
+  if (dead > 0) {
+    const span = DATA.params.wing_span;
+    for (const [side, key] of [[1, 'r'], [-1, 'l']]) {
+      const pv = DATA.bones[boneIndex.wing_r].pivot;
+      let a = -18;
+      for (; a < 40; a += 2) {
+        const M = Mat.chain(root, Mat.translate(side * pv[0], pv[1], pv[2]), Mat.rotY(side * wingFold[key]), Mat.rotZ(deg(side * a)));
+        let ok = true;
+        for (const lp of [[side * span, 0, -0.9], [side * span * 0.7, 0, -0.05], [side * span * 0.7, 0, -1.1], [side * span * 0.85, 0, -1.4]]) {
+          const q = Mat.apply(M, lp);
+          if (q[1] < surfaceBelow([q[0], anchor[1] + 0.6, q[2]]) + 0.06) { ok = false; break; }
+        }
+        if (ok) break;
+      }
+      deadWing[key] += (a - deadWing[key]) * (deadWing.set ? ease(6, dt) : 1);
+    }
+    deadWing.set = true;
+  } else { deadWing.r = -18; deadWing.l = -18; deadWing.set = false; }
+  const flapR = lerp(flapDeg * calm * (1 - WF.flapReduce * wingFold.r / deg(WF.maxDeg)), deadWing.r, dead);
+  const flapL = lerp(flapDeg * calm * (1 - WF.flapReduce * wingFold.l / deg(WF.maxDeg)), deadWing.l, dead);
   const local = {
     root: root,
     core: Mat.mul(Mat.translate(...DATA.bones[boneIndex.core].pivot), Mat.scale(coreScale)),
