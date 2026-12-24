@@ -45,7 +45,7 @@ window.__t = {
             brain.disabled = true; brain.state = 'manual'; brain.input = null;
             eggs.length = 0; young.length = 0; split = null; breedCooldown = 0;
             // 生命循環、天氣回到預設（檢查跑很久，不要中途自己下雨、自己老死）
-            life.stage = 'alive'; life.age = 0; life.fast = false; life.scale = 1; life.heir = null; life.t = 0;
+            life.stage = 'alive'; life.age = 0; life.fast = false; life.scale = 1; life.heir = null; life.t = 0; remains.length = 0;
             weather.target = 0; weather.rain = 0; weather.wet = 0; weather.next = 1e9; lightEnergy = 0.8;
             sleepBlend = 0;   // FIXED(D36): 前一項讓牠睡著的話，這個值只有畫面更新時才會變回來；不歸零，後面直接呼叫 updateFlight 的檢查會以為牠還在睡
             setMode('fly'); },
@@ -557,10 +557,11 @@ CHECKS = [
     return { ok, info: { 池邊輻射: radPool.toFixed(2), 起點輻射: radStart.toFixed(2), 拱頂旁輻射: radArch.toFixed(2), ...fungus, 充電後: charged.toFixed(2), 離開後: drained.toFixed(2) } };
   }"""),
 
-  ("D34", "生命循環：老死 → 慢慢降到地面 → 化成一片真菌 → 最大的孩子接手（第 2 代，從小長大）；沒有孩子時真菌裡長出新的幼體（第 3 代）", """async () => {
+  ("D34", "生命循環：老死 → 掉到地上、翅膀垂下、光熄滅 → 地上慢慢長出真菌（身體不會縮小消失，留在原地）→ 最大的孩子接手（第 2 代，從小長大）；沒有孩子時真菌裡長出新的幼體（第 3 代）", """async () => {
     __t.reset();
     fungi.length = 0;
-    const step = (sec) => { for (let i = 0; i < sec * 30; i++) { const dt = 1 / 30; updateBrain(dt); updateFlight(i * dt, dt); updateStamina(dt); updateLife(dt); updateBreeding(dt); updateFungi(dt); } };
+    const step = (sec) => { for (let i = 0; i < sec * 30; i++) { const dt = 1 / 30; updateBrain(dt); updateFlight(i * dt, dt); updateStamina(dt); updateLife(dt); updateBreeding(dt); updateFungi(dt);
+      lastAdultPose = lifePose(animate(i * dt, dt), i * dt); lastAdultCore = flight.pos.slice(); } };
     flight.pos = [4, groundHeightAt(4, 4, 5) + 6, 4]; setMode('hover');
     spawnStartYoung();
     const heir = young[0], heirAgeBefore = young.length;
@@ -571,8 +572,16 @@ CHECKS = [
     const heightAtDeath = flight.pos[1] - groundHeightAt(flight.pos[0], flight.pos[2], flight.pos[1]);
     step(LF.dyingTime * 0.1 + 0.2);
     const sawPassing = life.stage === 'passing', bloom = life.bloom ? life.bloom.slice() : null, fungiAfterBloom = fungi.length;
+    // 躺在地上的樣子：翅膀垂下來、光熄了、沒有縮小
+    const deadPose = lifePose(animate(0, 1 / 30), 0);
+    // 兩片翅膀的翅尖平均比翅根低（牠是側躺的，一邊高一邊低，所以看平均；活著漂浮時翅尖比翅根高）
+    const tipDrop = (pose) => ['wing_r', 'wing_l'].map((w, i) => Mat.apply(pose.world[boneIndex[w]], [i ? -1 : 1, 0, 0])[1] - Mat.apply(pose.world[boneIndex[w]], [0, 0, 0])[1]).reduce((a, b) => a + b) / 2;
+    const wingDown = tipDrop(deadPose) < 0;
+    const fungiStartSmall = fungi.every((f) => f.size < 0.3);
+    const noShrink = deadPose.world[0] === lifePose(animate(0, 1 / 30), 0).world[0] || life.scale === 1;   // 躺在地上時大小不變
     step(LF.passTime + 0.5);
-    const first = { 有臨終: sawDying, 死時離地: heightAtDeath.toFixed(2), 有化成真菌: sawPassing, 真菌片數: fungiAfterBloom, 代: life.gen, 幼體剩: young.length, 孩子接手: !young.includes(heir), 接手時大小: life.scale.toFixed(2) };
+    const first = { 有臨終: sawDying, 死時離地: heightAtDeath.toFixed(2), 有化成真菌: sawPassing, 真菌片數: fungiAfterBloom, 真菌從小長: fungiStartSmall,
+      翅膀垂下: wingDown, 光熄了: deadPose.coreI === 0, 沒縮小: noShrink, 代: life.gen, 幼體剩: young.length, 孩子接手: !young.includes(heir), 接手時大小: life.scale.toFixed(2), 遺體留下: remains.length };
     step(LF.growTime + 1);
     first.長大後 = life.scale.toFixed(2);
     // 沒有孩子的情況
@@ -580,13 +589,13 @@ CHECKS = [
     life.age = LF.lifespanDays - 0.0001;
     step(LF.dyingTime + LF.passTime + 1.5);
     const second = { 代: life.gen, 新幼體大小: life.scale.toFixed(2), 在真菌旁: life.bloom ? Math.hypot(flight.pos[0] - life.bloom[0], flight.pos[2] - life.bloom[2]).toFixed(2) : null };
-    const ok = sawDying && heightAtDeath < 1.3 && sawPassing && fungiAfterBloom >= 5 && first.代 === 2 && first.孩子接手 && life.stage === 'alive'
+    const ok = sawDying && heightAtDeath < 1.3 && sawPassing && fungiAfterBloom >= 5 && fungiStartSmall && noShrink && wingDown && first.光熄了 && first.遺體留下 === 1 && first.代 === 2 && first.孩子接手 && life.stage === 'alive'
       && parseFloat(first.接手時大小) < 0.9 && first.長大後 === '1.00' && second.代 === 3 && parseFloat(second.在真菌旁) < 2.5;
     fungi.length = 0; __t.reset(); flight.pos = [0, 0, 0]; life.gen = 1;
     return { ok, info: { 第一次: first, 沒有孩子: second } };
   }"""),
 
-  ("D35", "下雨：按 Y 開始下雨，雨慢慢變大；沒在操控時牠會飛去躲雨、躲好就待著；雨停了會出來；畫雨的時候沒有錯誤", """async () => {
+  ("D35", "下雨：按 Y 開始下雨，雨慢慢變大；沒在操控時牠會飛去躲雨、躲好就把翅膀收起來待著；雨停了會出來；畫雨的時候沒有錯誤", """async () => {
     __t.reset();
     dayClock.phase = 0;
     flight.pos = [6, groundHeightAt(6, 6, 5) + 4, 6]; setMode('hover');
@@ -599,6 +608,8 @@ CHECKS = [
     for (let i = 0; i < 70 * 30; i++) { const dt = 1 / 30; updateWeather(dt); updateBrain(dt); updateFlight(i * dt, dt); updateStamina(dt); states.add(brain.state); if (brain.state === 'rainHide' && i > 30) break; }
     const dist = Math.hypot(...sub(target.at, flight.pos));
     const hid = brain.state === 'rainHide';
+    for (let i = 0; i < 60; i++) animate(i / 30, 1 / 30);
+    const folded = Math.min(wingFold.r, wingFold.l) > deg(CONFIG.wingFold.rainDeg) * 0.8;
     // 幼體下雨時也挑躲雨的地方
     const yg = youngPickGoal({ pos: flight.pos.slice(), born: [0, 0, 0] });
     const youngGoesToShelter = Math.hypot(yg[0] - target.at[0], yg[2] - target.at[2]) < 2;
@@ -610,8 +621,8 @@ CHECKS = [
     for (let i = 0; i < 10; i++) updateBrain(1 / 30);
     const cameOut = brain.state !== 'rainHide';
     __t.reset(); flight.pos = [0, 0, 0];
-    const ok = rainUp > 0.95 && states.has('rain') && hid && dist < 1.6 && youngGoesToShelter && glErr === 0 && cameOut;
-    return { ok, info: { 雨量: rainUp.toFixed(2), 經過的狀態: [...states].join('→'), 離躲雨點: dist.toFixed(2), 幼體也去躲: youngGoesToShelter, glError: glErr, 雨停出來: cameOut } };
+    const ok = rainUp > 0.95 && states.has('rain') && hid && folded && dist < 1.6 && youngGoesToShelter && glErr === 0 && cameOut;
+    return { ok, info: { 雨量: rainUp.toFixed(2), 經過的狀態: [...states].join('→'), 離躲雨點: dist.toFixed(2), 翅膀收起來: folded, 幼體也去躲: youngGoesToShelter, glError: glErr, 雨停出來: cameOut } };
   }"""),
 ]
 

@@ -48,6 +48,7 @@ const CONFIG = {
     openSpeed: 2.5,            // 張開的速度（慢一點比較自然）
     flapReduce: 0.6,           // 完全收起時，拍動幅度減少多少
     windDeg: 40,               // 起風時翅膀往身體兩側收幾度（風越大收越多；使用者：不用躲、也不倒掛，翅膀收到兩邊就好）
+    rainDeg: 80,               // 躲雨時把翅膀收起來（使用者的設定）
   },
   // 翅膀上的光點與小菌絲（位置和形狀由 Rust 產生，這裡只管亮度）
   wingSpots: {
@@ -248,8 +249,11 @@ const CONFIG = {
     lifespanDays: 20,          // 自然的壽命（遊戲裡的天數；一天 = dayNight.dayLength 秒，按 T 快轉也會加快）
     oldAt: 0.6,                // 活到壽命的幾成開始變老（光變暗、飛得慢）
     fastSeconds: 45,           // 按 G 快速變老：大約幾秒走完一生
-    dyingTime: 9,              // 臨終：慢慢降到地面、光一閃一閃地熄掉（秒）
-    passTime: 5,               // 身體化成真菌、光交給孩子（秒）
+    dyingTime: 9,              // 臨終：光閃幾下 → 掉到地上 → 翅膀垂下來、光慢慢熄滅（秒）
+    fallAt: 2.5,               // 臨終開始幾秒後掉下去
+    passTime: 6,               // 躺在地上、真菌開始長出來，然後孩子接手（秒）
+    restTime: 90,              // 孩子接手後，身體留在原地多久（真菌在旁邊慢慢長大）
+    sinkTime: 240,             // 接著用多久慢慢沉進土裡（回歸土地；使用者：不要突然縮小消失）
     growTime: 8,               // 接手的孩子長成成體要幾秒
     bloom: 9,                  // 死去的地方長出幾片真菌
   },
@@ -1362,7 +1366,7 @@ const offspringEl = document.getElementById('offspring');
 const lifeEl = document.getElementById('lifeText');
 const radEl = document.getElementById('radText');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-26';
+const VIEWER_VERSION = '20261224-27';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
@@ -2321,26 +2325,30 @@ function waterSurfaceBuffer(ctx, seconds) {
 }
 
 // 打開聲音時，把一直在播的幾條「環境聲線」接好：風、地底水波。音量先是 0，由 updateAmbient 每一格慢慢調
-// 雨聲：很多很多小雨滴打在地上、葉子上（每一滴是一個很短、很快消失的「噠」）＋整片的「沙——」
+// 雨聲（照使用者給的參考錄音「雨の音」分析後調整）：
+//   參考錄音幾乎是連續的「沙——」（最大聲和平均只差 1.2 倍，聽不太到一顆一顆的滴答），
+//   500～16000 Hz 都差不多大聲，500 Hz 以下很快變小。
+//   做法：粉紅雜訊（低音比白雜訊多一點、比較柔）＋每秒 1500 顆很小很短的雨滴（只是讓聲音有一點顆粒感），
+//   再用濾波器拿掉 550 Hz 以下和 9000 Hz 以上。用 Python 照同樣的方法算過，各頻段的比例和起伏程度都和參考錄音接近。
 function rainBuffer(ctx, seconds) {
   const sr = ctx.sampleRate, n = Math.floor(sr * seconds);
   const buf = ctx.createBuffer(2, n, sr);
   for (let ch = 0; ch < 2; ch++) {
     const d = buf.getChannelData(ch);
-    let lp = 0;
-    for (let i = 0; i < n; i++) { lp += ((Math.random() * 2 - 1) - lp) * 0.35; d[i] = lp * 0.35; }
-    const drops = Math.floor(seconds * 900);
-    for (let k = 0; k < drops; k++) {
-      const at = Math.floor(Math.random() * n), amp = Math.pow(Math.random(), 3) * 0.9 + 0.05;
-      const dec = sr * (0.0008 + Math.random() * 0.002);
-      const f = 1500 + Math.random() * 4500;
-      for (let j = 0; j < dec * 5; j++) {
-        const idx = (at + j) % n;
-        d[idx] += amp * Math.exp(-j / dec) * Math.sin(2 * Math.PI * f * j / sr) * (0.6 + 0.4 * (Math.random() * 2 - 1));
-      }
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;   // 粉紅雜訊（Paul Kellet 的濾波器）
+    for (let i = 0; i < n; i++) {
+      const w = Math.random() * 2 - 1;
+      b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.969 * b2 + w * 0.153852;
+      b3 = 0.8665 * b3 + w * 0.3104856; b4 = 0.55 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.016898;
+      d[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.11; b6 = w * 0.115926;
     }
-    // 頭尾接起來不要有「喀」一聲
-    const fade = Math.floor(sr * 0.05);
+    const drops = Math.floor(seconds * 1500);
+    for (let k = 0; k < drops; k++) {
+      const at = Math.floor(Math.random() * n), amp = -Math.log(1 - Math.random()) * 0.18;   // 大部分很小、偶爾大一點
+      const dec = sr * (0.0002 + Math.random() * 0.0008);
+      for (let j = 0; j < dec * 5; j++) d[(at + j) % n] += amp * Math.exp(-j / dec) * (Math.random() * 2 - 1);
+    }
+    const fade = Math.floor(sr * 0.05);                   // 頭尾接起來不要有「喀」一聲
     for (let i = 0; i < fade; i++) { const w = i / fade; d[i] = d[i] * w + d[n - fade + i] * (1 - w); }
   }
   return buf;
@@ -2453,9 +2461,9 @@ function startAmbient(ctx, graph) {
   rain.buffer = rainBuffer(ctx, 6);
   rain.loop = true;
   const rainLow = ctx.createBiquadFilter();
-  rainLow.type = 'highpass'; rainLow.frequency.value = 400;
+  rainLow.type = 'highpass'; rainLow.frequency.value = 550;
   const rainTop = ctx.createBiquadFilter();
-  rainTop.type = 'lowpass'; rainTop.frequency.value = 7000;
+  rainTop.type = 'lowpass'; rainTop.frequency.value = 9000;
   const rainGain = ctx.createGain();
   rainGain.gain.value = 0;
   rain.connect(rainLow).connect(rainTop).connect(rainGain).connect(graph.master);
@@ -2635,10 +2643,10 @@ function updateAmbient(dt) {
   A.groundGain.gain.setTargetAtTime(groundLeaves, now, 0.4);
   A.bedGain.gain.setTargetAtTime(rumble, now, 1.2);
   A.machineGain.gain.setTargetAtTime(machine, now, 1.5);
-  const rainVol = WE.sound * weather.rain * (under ? 0.35 : 1);
+  const rainVol = WE.sound * weather.rain * (under ? 0.35 : 1) * (0.88 + 0.08 * Math.sin(c * 0.23) + 0.04 * Math.sin(c * 0.71));   // 雨勢有一點點起伏
   sound.stats.rain = rainVol;
   A.rainGain.gain.setTargetAtTime(rainVol, now, 0.8);
-  A.rainTop.frequency.setTargetAtTime(under ? 600 : 7000, now, 0.8);
+  A.rainTop.frequency.setTargetAtTime(under ? 600 : 9000, now, 0.8);
   A.shakeDepth.gain.setTargetAtTime(under ? 0.45 : 0.12, now, 1.2);
   A.bedLow.frequency.setTargetAtTime(under ? 70 : 45, now, 1.2);   // 地底：參考的地鳴り集中在 60～250 Hz，更低的拿掉一些
   if (A.leafPan && tree) {
@@ -2984,15 +2992,37 @@ function bloomAt(p) {
     const before = fungi.length;
     seedFungus(q, [0, 1, 0]);
     const f = fungi.length > before ? fungi[fungi.length - 1] : null;
-    if (f) { f.target = lerp(0.9, FG.maxSize, Math.random()) * (k === 0 ? 1.2 : 1); f.size = f.target * 0.5; f.bright = Math.max(f.bright, 1.6); }   // 一出現就有一半大
+    if (f) { f.target = lerp(0.9, FG.maxSize, Math.random()) * (k === 0 ? 1.2 : 1); f.size = 0; f.bright = Math.max(f.bright, 1.6); }   // 從很小開始，慢慢長出來（使用者）
   }
-  for (let k = 0; k < 80 && spores.length < SP.max; k++) {
+  for (let k = 0; k < 25 && spores.length < SP.max; k++) {          // 最後幾顆孢子，輕輕飄起來
     const r = randInSphere();
-    spores.push({ p: [p[0], p[1] + 0.4, p[2]], v: [r[0] * 0.8, 0.3 + Math.abs(r[1]) * 0.6, r[2] * 0.8], age: 0, life: lerp(SP.life[0], SP.life[1], Math.random()), seed: Math.random() });
+    spores.push({ p: [p[0], p[1] + 0.3, p[2]], v: [r[0] * 0.25, 0.15 + Math.abs(r[1]) * 0.2, r[2] * 0.25], age: 0, life: lerp(SP.life[0], SP.life[1], Math.random()), seed: Math.random() });
   }
 }
+// 遺體：孩子接手後，身體還躺在原地（真菌在旁邊慢慢長大），過一陣子才慢慢沉進土裡
+const remains = [];
+let lastAdultPose = null, lastAdultCore = null;
+function updateRemains(dt) {
+  for (let i = remains.length - 1; i >= 0; i--) {
+    const r = remains[i];
+    r.t += dt;
+    r.sink = smooth(Math.max(0, Math.min(1, (r.t - LF.restTime) / LF.sinkTime))) * 1.6;
+    if (r.t > LF.restTime + LF.sinkTime) remains.splice(i, 1);   // 已經完全沉進土裡了
+  }
+}
+function remainsPose(r) {
+  if (r.sink <= 0) return r.pose;
+  const T = Mat.translate(0, -r.sink, 0);
+  return Object.assign({}, r.pose, { world: r.pose.world.map((m) => Mat.mul(T, m)) });
+}
+
 // 換成孩子（或從真菌裡長出來的新幼體）
 function handOver() {
+  if (lastAdultPose) {                                   // 留下遺體（不發光、不動）
+    remains.push({ pose: Object.assign({}, lastAdultPose, { coreI: 0, eyeGlow: 0, glowScale: 0, pulseBase: 0, pulseAmp: 0, shareFlick: 0, reach: null, curl: null, share: null,
+      tendril: [lastAdultPose.tendril[0], 0, 0, lastAdultPose.tendril[3]] }), core: lastAdultCore.slice(), t: 0, sink: 0 });
+    if (remains.length > 3) remains.shift();
+  }
   const heir = life.heir && young.includes(life.heir) ? life.heir : null;
   if (heir) {
     young.splice(young.indexOf(heir), 1);
@@ -3024,7 +3054,7 @@ function updateLife(dt) {
     life.stage = 'passing'; life.t = 0;
     life.bloom = [flight.pos[0], flight.pos[1] - belowDistance(flight.pos), flight.pos[2]];
     bloomAt(life.bloom);
-    breedMsg = { text: '牠的身體化成了一片真菌', until: breedClock + 4 };
+    breedMsg = { text: '光熄了……地上慢慢長出真菌', until: breedClock + 4 };
   } else if (life.stage === 'passing' && life.t >= LF.passTime) {
     handOver();
   }
@@ -3032,20 +3062,21 @@ function updateLife(dt) {
 // 臨終：慢慢降到地面附近，停在那裡
 function dyingInput() {
   const below = belowDistance(flight.pos);
-  return { fwd: 0, turn: 0, climb: below > 0.7 ? -Math.min(0.8, 0.15 + below * 0.12) : 0 };   // 離地越高降得越快，快到地面時放慢
+  // 使用者：死亡的時候掉到地上。一開始還撐著（光閃幾下），然後掉下去
+  if (life.stage === 'dying' && life.t < LF.fallAt) return { fwd: 0, turn: 0, climb: 0 };
+  return { fwd: 0, turn: 0, climb: below > 0.3 ? -1 : 0 };
 }
 // 這一幀成體的樣子：年紀（光變暗）、能量、臨終（一閃一閃熄掉）、化成真菌（身體縮小消失）、長大中（比較小）
 function lifePose(raw, t) {
   let glow = lerp(RAD.minGlow, 1, lightEnergy) * (1 - 0.5 * oldness());
   let s = life.scale;
   if (life.stage === 'dying') {
-    const d = life.t / LF.dyingTime;
+    // 先閃幾下，掉到地上之後慢慢熄滅
     const flicker = 0.55 + 0.45 * Math.sin(t * 13) * Math.sin(t * 7.3 + 1.0);
-    glow *= Math.pow(1 - 0.85 * d, 1.5) * lerp(1, flicker, smooth(Math.min(1, d * 1.5)));
+    const fade = 1 - smooth(Math.max(0, Math.min(1, (life.t - LF.fallAt) / (LF.dyingTime - LF.fallAt))));
+    glow *= lerp(1, flicker, smooth(Math.min(1, life.t / 1.5))) * fade;
   } else if (life.stage === 'passing') {
-    const d = smooth(Math.min(1, life.t / LF.passTime));
-    glow *= 0.15 * (1 - d);
-    s *= 1 - d;
+    glow = 0;                                           // 光熄了；身體留在地上，不會縮小消失
   }
   if (glow > 0.999 && s > 0.999) return raw;
   s = Math.max(0.001, s);
@@ -3054,7 +3085,8 @@ function lifePose(raw, t) {
   return Object.assign({}, raw, {
     world: s > 0.999 ? raw.world : raw.world.map((m) => Mat.mul(S, m)),
     coreI: raw.coreI * glow,
-    glowScale: raw.glowScale * s * lerp(0.5, 1, glow),
+    pulseBase: raw.pulseBase * glow, pulseAmp: raw.pulseAmp * glow,   // 菌絲和翅膀上的光也跟著熄滅
+    glowScale: raw.glowScale * s * glow,
     tendril: [raw.tendril[0], raw.tendril[1], raw.tendril[2], raw.tendril[3] * s],
     eyeGlow: raw.eyeGlow * glow,
   });
@@ -3234,6 +3266,9 @@ function animate(t, dt) {
   for (const key of Object.keys(H)) p[key] = lerp(lerp(H[key], F[key], k), SL[key], sk);
   const speedFrac = Math.max(0, flight.speed) / FL.maxSpeed;
   p.flapFreq *= 1 + 0.25 * speedFrac;          // 飛快一點時拍得稍微快一些
+  // 死去：0 = 還活著 → 1 = 躺在地上不動（開始往下掉之後慢慢變成這樣）
+  const dead = life.stage === 'passing' ? 1 : life.stage === 'dying' ? smooth(Math.max(0, Math.min(1, (life.t - LF.fallAt) / 2.5))) : 0;
+  p.flapAmp *= 1 - dead; p.bob *= 1 - dead;
   // 累了：拍翅變慢、變小，核心的脈動變弱變暗（睡著時不受影響，改成看恢復了多少）
   const vigor = staminaVigor();
   const tired = (1 - vigor) * (1 - sk);
@@ -3271,10 +3306,11 @@ function animate(t, dt) {
 
   const bob = -p.bob * Math.sin(phase - 0.6) + 0.06 * Math.sin(t * 0.7);
   const noseDownAwake = -p.pitchDeg + 2.5 * s * k + 8 * speedFrac - 14 * (flight.vy / FL.climbSpeed);
-  const noseDown = lerp(noseDownAwake + 10 * tired, 90, sk);   // 累的時候頭垂下來一點  // 睡覺：翻成頭朝下、尾巴朝上
-  const bank = -FL.bankDeg * (flight.turn / FL.turnRate) * (1 - sk);
-  const swing = 3 * Math.sin(t * 0.5) * (1 - sk) + 2.5 * Math.sin(t * 0.33) * sk;   // 睡著時飄在空中輕輕晃
-  const anchor = [flight.pos[0], flight.pos[1] + bob, flight.pos[2]];
+  const noseDown = lerp(lerp(noseDownAwake + 10 * tired, 90, sk), 6, dead);   // 累的時候頭垂下來一點  // 睡覺：翻成頭朝下、尾巴朝上  // 死去：平躺
+  const bank = lerp(-FL.bankDeg * (flight.turn / FL.turnRate) * (1 - sk), 22, dead);                       // 死去：微微側躺
+  const swing = (3 * Math.sin(t * 0.5) * (1 - sk) + 2.5 * Math.sin(t * 0.33) * sk) * (1 - dead);   // 睡著時飄在空中輕輕晃
+  // 死去：身體真的躺到地上（飛行時至少離地 groundClearance，這裡只在畫面上把身體往下放）
+  const anchor = [flight.pos[0], flight.pos[1] + bob - dead * (CONFIG.flight.groundClearance - 0.42), flight.pos[2]];
   const anchorYaw = flight.heading + deg(4) * Math.sin(t * 0.37) * (1 - sk);
   const root = Mat.chain(
     Mat.translate(...anchor),
@@ -3291,7 +3327,7 @@ function animate(t, dt) {
   const WF = CONFIG.wingFold;
   for (const [side, key] of [[1, 'r'], [-1, 'l']]) {
     let target = 0;
-    if (COL && sk < 0.5) {                       // 睡覺時翅膀包著身體，不用算
+    if (COL && sk < 0.5 && dead < 0.5) {         // 睡覺時翅膀包著身體，不用算；死去時翅膀攤開垂在地上
       target = deg(WF.maxDeg);                   // 全部角度都會碰到時，就收到最底
       for (let a = 0; a < WF.maxDeg + 0.1; a += WF.stepDeg) {
         if (wingIsClear(root, side, deg(a))) { target = deg(a); break; }
@@ -3299,7 +3335,9 @@ function animate(t, dt) {
     }
     // 起風時：翅膀往身體兩側收一點（風越大收越多），風停了再慢慢張開
     if (sk < 0.5) target = Math.max(target, deg(WF.windDeg) * clamp01((amb.gustNow || 0) / 0.6));
-    if (target > wingFold[key] && COL && sk < 0.5 && !wingIsClear(root, side, wingFold[key])) {
+    if (sk < 0.5 && brain.state === 'rainHide') target = Math.max(target, deg(WF.rainDeg));   // 躲雨：把翅膀收起來
+    if (dead > 0) target *= 1 - dead;
+    if (target > wingFold[key] && COL && sk < 0.5 && dead < 0.5 && !wingIsClear(root, side, wingFold[key])) {
       wingFold[key] = target;                    // 現在的角度已經碰到東西了：立刻收好，不慢慢收
     } else {
       const rate = target > wingFold[key] ? WF.foldSpeed : WF.openSpeed;
@@ -3309,8 +3347,9 @@ function animate(t, dt) {
   // 分光時翅膀拍得輕一點：幼體依偎在翅膀下面，像被護著
   shareCalm += ((shareFx.y ? 1 : 0) - shareCalm) * ease(2, dt);
   const calm = 1 - 0.65 * shareCalm;
-  const flapR = flapDeg * calm * (1 - WF.flapReduce * wingFold.r / deg(WF.maxDeg));
-  const flapL = flapDeg * calm * (1 - WF.flapReduce * wingFold.l / deg(WF.maxDeg));
+  // 死去：翅膀垂下來，攤在地上（往下 18 度；再垂一點會插進土裡）
+  const flapR = lerp(flapDeg * calm * (1 - WF.flapReduce * wingFold.r / deg(WF.maxDeg)), -18, dead);
+  const flapL = lerp(flapDeg * calm * (1 - WF.flapReduce * wingFold.l / deg(WF.maxDeg)), -18, dead);
   const local = {
     root: root,
     core: Mat.mul(Mat.translate(...DATA.bones[boneIndex.core].pivot), Mat.scale(coreScale)),
@@ -3324,9 +3363,9 @@ function animate(t, dt) {
   tendrilPhase += TD.waveSpeed * (1 + 0.6 * k) * (1 - 0.75 * sk) * dt;
   const tendril = [
     tendrilPhase,
-    TD.waveAmp * (1 - 0.6 * sk),
+    TD.waveAmp * (1 - 0.6 * sk) * (1 - dead),
     -TD.turnLag * (flight.turn / FL.turnRate) * (1 - sk),
-    lerp(lerp(TD.droop, TD.droop * 0.3, k), TD.droop * 1.4, sk),
+    lerp(lerp(lerp(TD.droop, TD.droop * 0.3, k), TD.droop * 1.4, sk), TD.droop * 1.8, dead),   // 死去：尾巴垂下來
   ];
 
   const world = [];
@@ -3341,7 +3380,7 @@ function animate(t, dt) {
     wave,
     sway: (CONFIG.tailSway * (1 + k) * Math.sin(t * 1.3 + 0.4) - 0.12 * (flight.turn / FL.turnRate)) * (1 - sk),
     lift: 0.05 * k * Math.sin(phase + 1.0),
-    breath: lerp(0.012 * Math.sin(t * 1.1), 0.02 * Math.sin(breathePhase), sk),
+    breath: lerp(0.012 * Math.sin(t * 1.1), 0.02 * Math.sin(breathePhase), sk) * (1 - dead),
     bend: -CONFIG.wingBend * flapVel,
     phase, pulsePhase, pulseFreq: p.flapFreq / N, fly: k, pulseBase: p.pulseBase, pulseAmp: p.pulseAmp, wave,
     sleep: sk, breathePhase, breatheSpeed, glowScale: lerp(1, SL.glow, sk) * (1 - 0.5 * tired), tendril, tired, shareFlick,
@@ -3778,6 +3817,7 @@ function frame(now) {
   updateShare(dt, rawPose);                              // 分光：尾巴碰尾巴、光流過去
   rawPose.reach = shareFx.reach; rawPose.curl = shareFx.curl; rawPose.share = shareFx.band;
   const pose = lifePose(rawPose, t);                     // 成體這一幀的樣子：年紀、光的能量、臨終、長大中（幼體用 rawPose）
+  updateRemains(dt);
   const corePos = Mat.apply(pose.world[boneIndex.core], [0, 0, 0]);
   updateSpores(t, dt, pose);
   corePosNow = corePos;
@@ -3802,8 +3842,8 @@ function frame(now) {
   if (lifeEl && lifeEl.textContent !== lt) lifeEl.textContent = lt;
   const rt = radiationText(radHere);
   if (radEl && radEl.textContent !== rt) radEl.textContent = rt;
-  if (life.stage === 'dying') statusText = '臨終 · 光慢慢熄滅…';
-  if (life.stage === 'passing') statusText = '化成真菌 · 把光交給下一代';
+  if (life.stage === 'dying') statusText = life.t < LF.fallAt ? '臨終 · 光閃了幾下…' : '臨終 · 掉到地上，光慢慢熄滅…';
+  if (life.stage === 'passing') statusText = '光熄了 · 地上慢慢長出真菌';
   if (weather.rain > 0.15 && mode !== 'sleep' && life.stage === 'alive' && brain.state !== 'rain' && brain.state !== 'rainHide') statusText += ' · 下雨中';
   const fc = fungi.length + ' 片';
   if (fungusEl.textContent !== fc) fungusEl.textContent = fc;
@@ -3981,7 +4021,9 @@ function frame(now) {
   gl.drawArrays(gl.POINTS, 0, CONFIG.moteCount);
 
   // 3. 生物本體，還有跟著牠的幼體
-  if (life.stage !== 'passing' || life.t < LF.passTime * 0.97) drawCreature(pose, corePos, view, proj, eye, t);   // 化成真菌的最後一刻就看不到了
+  drawCreature(pose, corePos, view, proj, eye, t);
+  lastAdultPose = pose; lastAdultCore = corePos;
+  for (const r of remains) drawCreature(remainsPose(r), [r.core[0], r.core[1] - r.sink, r.core[2]], view, proj, eye, t);   // 上一代的遺體
   for (const y of young) {
     const yp = youngPose(rawPose, y);
     drawCreature(yp, Mat.apply(yp.world[boneIndex.core], [0, 0, 0]), view, proj, eye, t);
