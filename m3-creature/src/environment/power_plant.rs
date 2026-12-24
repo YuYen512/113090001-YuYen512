@@ -30,6 +30,20 @@ pub fn keep_out(cfg: &EnvironmentConfig) -> Vec<(f32, f32, f32)> {
     v
 }
 
+/// 輻射源（給檢視器算「這裡的輻射有多強」，真菌靠輻射發光）：(位置, 強度, 範圍半徑)
+/// 使用者的設定：牠會發光，是因為和牠共生的真菌會發光；真菌的能量來源是輻射。
+///   4 號反應爐（拱頂下面）最強，1～3 號反應爐次之，汽輪機廠房一點點
+pub fn radiation_sources(cfg: &EnvironmentConfig) -> Vec<(Vec3, f32, f32)> {
+    let (px, pz) = cfg.plant;
+    let g = |x: f32, z: f32| ground_height(cfg, x, z);
+    let mut v = vec![(Vec3::new(px + 95.0, g(px + 95.0, pz) + 10.0, pz), 1.0, 85.0)];
+    for &x in &[px - 100.0, px - 45.0, px + 15.0] {
+        v.push((Vec3::new(x, g(x, pz) + 20.0, pz), 0.45, 50.0));
+    }
+    v.push((Vec3::new(px - 10.0, g(px - 10.0, pz - 42.0) + 10.0, pz - 42.0), 0.25, 70.0));
+    v
+}
+
 /// 一塊範圍裡最低的地面高度（大建築的地基要埋到這裡，才不會有一角浮在空中）
 fn low_ground(cfg: &EnvironmentConfig, x: f32, z: f32, hx: f32, hz: f32) -> f32 {
     let mut g = f32::MAX;

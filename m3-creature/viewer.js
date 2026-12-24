@@ -232,6 +232,42 @@ const CONFIG = {
     giveUpAfter: 25,           // 一個探索目標飛了幾秒還到不了，就換一個（遠的地方會依距離多給一點時間）
   },
   // 孢子落地長出的真菌：人類的廢墟慢慢被發光的菌斑覆蓋
+  // 輻射（使用者的設定：牠會發光，是因為和牠共生的真菌會發光；真菌的能量來源是輻射）
+  //   輻射源在冷卻池的燃料架、4 號反應爐（拱頂下面）、其他反應爐（位置由 Rust 算好，見 power_plant.rs）
+  radiation: {
+    background: 0.03,          // 到處都有的一點點輻射
+    energyUp: 0.05,            // 待在輻射強的地方，身上真菌的能量（光）每秒充多少（乘上輻射強度）
+    energyDown: 0.0025,        // 離開輻射源，能量每秒掉多少
+    minGlow: 0.45,             // 能量用完時，光剩幾成
+    fungusGrowth: [0.4, 2.4],  // 真菌長大的速度：輻射 0 → 1 時的倍數
+    fungusGlow: [0.65, 1.9],   // 真菌的亮度：輻射 0 → 1 時的倍數
+  },
+
+  // 生命循環（使用者的設定）：會長大、變老、死去；死在哪裡就在那裡化成一片真菌，最大的孩子接下牠的光
+  life: {
+    lifespanDays: 20,          // 自然的壽命（遊戲裡的天數；一天 = dayNight.dayLength 秒，按 T 快轉也會加快）
+    oldAt: 0.6,                // 活到壽命的幾成開始變老（光變暗、飛得慢）
+    fastSeconds: 45,           // 按 G 快速變老：大約幾秒走完一生
+    dyingTime: 9,              // 臨終：慢慢降到地面、光一閃一閃地熄掉（秒）
+    passTime: 5,               // 身體化成真菌、光交給孩子（秒）
+    growTime: 8,               // 接手的孩子長成成體要幾秒
+    bloom: 9,                  // 死去的地方長出幾片真菌
+  },
+
+  // 天氣：偶爾下雨（按 Y 也可以切換）。下雨時生物會找地方躲雨，真菌變得更亮（使用者的設定）
+  weather: {
+    every: [360, 720],         // 多久下一場雨（秒）
+    length: [100, 200],        // 一場雨下多久（秒）
+    fade: 10,                  // 雨慢慢變大、慢慢變小（秒）
+    drops: 7000,               // 雨絲的數量
+    box: 36,                   // 鏡頭周圍多大的範圍有雨絲（公尺）
+    dryTime: 90,               // 雨停之後，地面多久乾
+    fogMul: 2.4,               // 下雨時霧濃幾倍
+    shelterAt: 0.35,           // 雨大到多少時去躲雨
+    fungusBoost: 0.6,          // 下雨時真菌亮多少
+    sound: 0.22,               // 雨聲的音量
+  },
+
   fungus: {
     chance: 0.5,               // 每顆落地的孢子長出真菌的機率
     max: 600,                  // 最多幾片
@@ -739,21 +775,21 @@ const FUNGUS_VS = `#version 300 es
 layout(location=0) in vec2 a_corner;
 layout(location=1) in vec3 a_pos;
 layout(location=2) in vec3 a_n;
-layout(location=3) in vec2 a_info;     // 大小、種子
+layout(location=3) in vec3 a_info;     // 大小、種子、亮度（輻射越強越亮）
 uniform mat4 u_view, u_proj;
-out vec2 v_c; out float v_seed; out vec3 v_w;
+out vec2 v_c; out float v_seed; out vec3 v_w; out float v_bright;
 void main() {
   vec3 n = normalize(a_n);
   vec3 t = normalize(cross(n, abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
   vec3 b = cross(n, t);
   float r = a_info.x * 1.3;
   vec3 w = a_pos + n * 0.08 + (t * a_corner.x + b * a_corner.y) * r;
-  v_c = a_corner; v_seed = a_info.y; v_w = w;
+  v_c = a_corner; v_seed = a_info.y; v_w = w; v_bright = a_info.z;
   gl_Position = u_proj * u_view * vec4(w, 1.0);
 }`;
 const FUNGUS_FS = `#version 300 es
 precision highp float;
-in vec2 v_c; in float v_seed; in vec3 v_w; out vec4 o;
+in vec2 v_c; in float v_seed; in vec3 v_w; in float v_bright; out vec4 o;
 uniform vec3 u_color, u_corePos; uniform float u_time, u_glow, u_coreI;
 // FIXED(D13): 原本用 sin 做雜湊，有些顯示卡算大數字的 sin 不精確，真菌上出現一格一格的雜點；改用不用 sin 的雜湊
 float h21(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
@@ -776,8 +812,36 @@ void main() {
   }
   float breathe = 0.7 + 0.3 * sin(u_time * 0.8 + v_seed * 40.0);
   float near = exp(-dot(v_w - u_corePos, v_w - u_corePos) / 18.0) * (0.6 + u_coreI);  // 生物靠近時亮起來
-  float g = (net * 0.35 * edge + caps * 1.4 + edge * 0.08) * breathe * u_glow * (1.0 + 1.5 * near);
+  float g = (net * 0.35 * edge + caps * 1.4 + edge * 0.08) * breathe * u_glow * v_bright * (1.0 + 1.5 * near);
   o = vec4(u_color * g, 1.0);
+}`;
+
+// 雨絲：鏡頭周圍一個大方塊裡的很多條短線，一直往下掉，掉出方塊就從上面再出現（不用存每一滴的位置）
+const RAIN_VS = `#version 300 es
+uniform mat4 u_view, u_proj; uniform vec3 u_cam; uniform float u_time, u_box;
+out float v_e; out float v_d;
+uint hashU(uint x) { x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16; return x; }
+float rnd(uint x) { return float(hashU(x) & 0xffffffU) / 16777215.0; }
+void main() {
+  uint id = uint(gl_VertexID / 2);
+  float e = float(gl_VertexID % 2);
+  vec3 r = vec3(rnd(id * 3u), rnd(id * 3u + 1u), rnd(id * 3u + 2u));
+  float fall = 8.0 + 4.0 * rnd(id * 7u + 5u);                 // 每秒掉幾公尺
+  vec3 p = r * u_box + vec3(-1.2, -fall, -0.4) * u_time;      // 稍微斜斜的
+  vec3 origin = u_cam - u_box * 0.5;
+  p = origin + mod(p - origin, u_box);
+  vec3 w = p + vec3(0.12, 1.0, 0.04) * (0.55 + 0.4 * r.y) * e;  // 一條雨絲的長度（往上畫）
+  v_e = e; v_d = distance(w, u_cam);
+  gl_Position = u_proj * u_view * vec4(w, 1.0);
+}`;
+const RAIN_FS = `#version 300 es
+precision highp float;
+in float v_e; in float v_d; out vec4 o;
+uniform vec3 u_color; uniform float u_rain, u_box;
+void main() {
+  float a = u_rain * 0.32 * (0.35 + 0.65 * v_e) * smoothstep(u_box * 0.5, u_box * 0.25, v_d) * smoothstep(0.3, 1.5, v_d);
+  if (a < 0.003) discard;
+  o = vec4(u_color, a);
 }`;
 
 // 環境：地面、廢墟、工廠、冷卻塔、草、藤、鐵絲網、警告牌
@@ -805,7 +869,7 @@ precision highp int;
 in vec3 v_wpos; in vec3 v_nrm; in vec2 v_uv; in vec3 v_col; in float v_w;
 uniform int u_mat;                        // 0 一般、1 鐵絲網、2 警告牌
 uniform vec3 u_camPos, u_moonDir, u_moonColor, u_skyAmb, u_groundAmb, u_fogColor, u_corePos, u_coreColor;
-uniform float u_coreI, u_coreLight, u_fogDensity;
+uniform float u_coreI, u_coreLight, u_fogDensity, u_wet, u_time;
 // 地底冷卻池：房間範圍 (x0, x1, z0, z1)、洞口範圍、天花板底面高度、池水的光（位置、顏色）
 uniform vec4 u_room, u_hole; uniform float u_ceilY; uniform vec3 u_poolLightPos, u_poolLight;
 // 冷卻池（池壁內側的範圍）、水面和池底的高度、水裡的顏色、地底的霧
@@ -910,7 +974,7 @@ void main() {
     float cover = mix(lf.x, 0.6 * step(0.0, 0.45 - length(vec2(v_uv.x, fract(v_uv.y)) - 0.5)), far);
     float thr = mix(0.5, hash3(vec3(gl_FragCoord.xy, 1.0)), far);
     if (cover < thr) discard;
-    vec3 c = v_col * (0.8 + 0.4 * lf.y);
+    vec3 c = v_col * (0.8 + 0.4 * lf.y) * (1.0 - 0.25 * u_wet * (1.0 - underground()));
     c = mix(c, c * vec3(1.25, 1.1, 0.7), smoothstep(0.75, 1.0, lf.y) * (1.0 - needle) * (1.0 - far));   // 偶爾幾片比較黃
     c *= 0.88 + 0.12 * lf.z * (1.0 - far);                                // 葉柄那頭暗一點、葉尖亮一點
     vec3 col = lit(N, c);                     // N 是「從樹冠中心往外」的方向，整個樹冠才有亮面、暗面
@@ -1027,6 +1091,36 @@ void main() {
     vec3 moss = mix(vec3(0.11, 0.12, 0.06), vec3(0.19, 0.18, 0.1), noise3(v_wpos * 5.0));
     base = mix(base, moss, m * 0.75);
   }
+  // 下雨：表面變濕（顏色變深、有反光）；平平的地面上有積水，雨滴打出一圈圈漣漪（地底不會淋到雨）
+  float wet = u_wet * (1.0 - underground());
+  if (wet > 0.001) {
+    float level = smoothstep(0.8, 0.95, N.y);          // 平平朝上的面（flat 是著色器的保留字，不能當名字）
+    float puddle = level * smoothstep(0.58, 0.66, noise3(vec3(v_wpos.xz * 0.13, 4.0)) * 0.75 + noise3(vec3(v_wpos.xz * 0.9, 9.0)) * 0.25) * smoothstep(0.3, 0.8, wet);
+    base *= 1.0 - 0.38 * wet - 0.3 * puddle;
+    vec3 V = normalize(u_camPos - v_wpos);
+    vec3 Nw = N;
+    if (puddle > 0.01) {                     // 漣漪：每一小格有一個雨滴落下的地方，一圈往外擴散、變淡
+      vec2 cell = v_wpos.xz / 0.9, ci = floor(cell);
+      float ring = 0.0;
+      for (int j = 0; j <= 1; j++) for (int i = 0; i <= 1; i++) {
+        vec2 c = ci + vec2(float(i), float(j));
+        float h = hash3(vec3(c, 2.0));
+        float tt = fract(u_time * (0.7 + 0.5 * h) + h * 7.0);
+        vec2 ctr = c + vec2(hash3(vec3(c, 5.0)), hash3(vec3(c, 8.0)));
+        float dd = length(cell - ctr);
+        ring += exp(-pow((dd - tt * 0.55) * 26.0, 2.0)) * (1.0 - tt) * step(0.35, h);
+      }
+      Nw = normalize(N + vec3(ring * 0.5, 0.0, ring * 0.5) * puddle * u_wet);
+    }
+    vec3 col = lit(N, base);
+    // 反光：照到太陽（月亮）的亮點，還有映出天空的顏色（積水最明顯）
+    float spec = pow(max(dot(reflect(-u_moonDir, Nw), V), 0.0), mix(30.0, 120.0, puddle));
+    float fres = pow(1.0 - max(dot(Nw, V), 0.0), 4.0);
+    col += u_moonColor * spec * wet * (0.25 + 1.2 * puddle);
+    col += u_fogColor * fres * wet * (0.15 + 0.6 * puddle) * max(Nw.y, 0.0);
+    o = vec4(fogged(col), 1.0);
+    return;
+  }
   o = vec4(fogged(lit(N, base)), 1.0);
 }`;
 
@@ -1126,6 +1220,7 @@ const progMote = compile(MOTE_VS, MOTE_FS);
 const progFloor = compile(FLOOR_VS, FLOOR_FS);
 const progEnv = compile(ENV_VS, ENV_FS);
 const progFungus = compile(FUNGUS_VS, FUNGUS_FS);
+const progRain = compile(RAIN_VS, RAIN_FS);
 const progWater = compile(WATER_VS, WATER_FS);
 const progEgg = compile(EGG_VS, EGG_FS);
 const progSpore = compile(SPORE_VS, SPORE_FS);
@@ -1263,8 +1358,10 @@ const staminaText = document.getElementById('staminaText');
 const clockEl = document.getElementById('clock');
 const fungusEl = document.getElementById('fungusCount');
 const offspringEl = document.getElementById('offspring');
+const lifeEl = document.getElementById('lifeText');
+const radEl = document.getElementById('radText');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-25';
+const VIEWER_VERSION = '20261224-26';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
@@ -1307,6 +1404,9 @@ const CONTROL_KEYS = ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp',
 window.addEventListener('keydown', (e) => {
   brainHandOver();                               // 你一按鍵，就換回你來操控
   // FIXED(D03): 長按 M 時，按鍵自動重複（e.repeat）不再切換飛行／漂浮
+  if (e.code === 'KeyY') { if (!e.repeat) toggleRain(); return; }              // 下雨／停雨
+  if (e.code === 'KeyG') { if (!e.repeat) toggleFastAging(); return; }         // 快速變老
+  if (life.stage !== 'alive' && e.code !== 'KeyT') return;                    // 臨終時其他按鍵都不理
   if (e.code === 'KeyM') { if (!e.repeat) requestMode(mode === 'fly' ? 'hover' : 'fly'); return; }
   // FIXED(D02): 長按 Z 時，按鍵自動重複（e.repeat）不再切換睡覺／醒來
   if (e.code === 'KeyZ') { if (!e.repeat) requestMode(mode === 'sleep' ? 'hover' : 'sleep'); return; }
@@ -1516,7 +1616,8 @@ function updateFlight(t, dt) {
   const climb = still ? 0 : src.climb;
 
   const vigor = staminaVigor();                // 累的時候飛得比較慢
-  const targetSpeed = (fwd > 0 ? FL.maxSpeed * fwd : fwd < 0 ? 0.35 * FL.maxSpeed * fwd : 0) * lerp(CONFIG.stamina.slowest, 1, vigor);
+  const targetSpeed = (fwd > 0 ? FL.maxSpeed * fwd : fwd < 0 ? 0.35 * FL.maxSpeed * fwd : 0) * lerp(CONFIG.stamina.slowest, 1, vigor)
+    * (1 - 0.35 * oldness()) * lerp(0.6, 1, life.scale);       // 老了飛得比較慢；剛接手、還小的時候也比較慢
   flight.speed += (targetSpeed - flight.speed) * ease(fwd ? FL.accel : FL.accel * 1.6, dt);
   flight.turn += (turnIn * FL.turnRate - flight.turn) * ease(4, dt);
   flight.heading += flight.turn * dt;
@@ -1657,6 +1758,10 @@ function updateBreeding(dt) {
 // 之後就自己探索：通常在附近找一個地方飛過去，偶爾去看大樹、汽車、廢墟這些地方；到了停下來看一看，再換下一個。
 // 怎麼飛過去和成體自己探索時一樣（steerTo：路上有東西擋住就先爬高；route：進出地底經過洞口）。
 function youngPickGoal(y) {
+  if (raining()) {                                     // 下雨：去最近的躲雨地點（每隻稍微錯開）
+    const s = shelterNear(y.pos);
+    if (s) return [s.at[0] + (Math.random() - 0.5) * 1.5, s.at[1] - 0.3 - Math.random() * 0.6, s.at[2] + (Math.random() - 0.5) * 1.5];
+  }
   if (Math.random() < 0.3 && LANDMARKS.length) {
     const options = LANDMARKS.map((m) => ({ m, w: Math.exp(-Math.hypot(m.at[0] - y.pos[0], m.at[2] - y.pos[2]) / 30) }));
     let r = Math.random() * options.reduce((a, o) => a + o.w, 0);
@@ -1712,7 +1817,11 @@ function updateYoung(dt) {
         const target = [flight.pos[0] + Math.sin(y.orbitA) * R, flight.pos[1] + 0.3 + 0.35 * Math.sin(y.timer * 1.3 + y.born[2]), flight.pos[2] + Math.cos(y.orbitA) * R];
         input = steerTo(route(target, y.pos), y.pos, y.heading).input;
         const d = Math.hypot(...sub(target, y.pos));
-        if (y.state === 'come' && d < 1.3) { y.state = 'circle'; y.timer = 0; y.circleFor = lerp(BR.circleTime[0], BR.circleTime[1], Math.random()); shareStart(y); }
+        if (y.state === 'come' && d < 1.3) {
+          y.state = 'circle'; y.timer = 0; y.circleFor = lerp(BR.circleTime[0], BR.circleTime[1], Math.random());
+          if (y === life.heir) y.circleFor = 1e9;            // 繼承者：一直陪在臨終的成體旁邊
+          else shareStart(y);
+        }
         else if ((y.state === 'circle' && y.timer > y.circleFor) || (y.state === 'come' && y.timer > 45)) { y.state = 'go'; y.goal = null; y.timer = 0; }
         y.boost = y.state === 'come' ? BR.comeSpeed : 1;
       } else {
@@ -1724,11 +1833,12 @@ function updateYoung(dt) {
         input = st.input;
         const real = Math.hypot(...sub(y.goal, y.pos));
         if (real < y.best - 0.3) { y.best = real; y.lastProgress = y.timer; }
-        if (real < 1.0) { y.state = 'linger'; y.timer = 0; y.lingerFor = lerp(BR.youngLinger[0], BR.youngLinger[1], Math.random()); }
+        if (real < 1.0) { y.state = 'linger'; y.timer = 0; y.lingerFor = lerp(BR.youngLinger[0], BR.youngLinger[1], Math.random()); y.rainWait = raining(); }
         else if (y.timer - y.lastProgress > 6) y.goal = null;          // 卡住了：換一個地方
       } else {
         input.turn = 0.3 * Math.sin(y.timer * 0.7 + y.born[0]);          // 停下來東張西望
-        if (y.timer > y.lingerFor) y.goal = null;
+        if (y.timer > y.lingerFor && !(raining() && y.lingerFor > 0)) y.goal = null;   // 下雨時躲好了就待著
+        if (!raining() && y.rainWait) { y.rainWait = false; y.goal = null; }
       }
       }
     }
@@ -2210,6 +2320,31 @@ function waterSurfaceBuffer(ctx, seconds) {
 }
 
 // 打開聲音時，把一直在播的幾條「環境聲線」接好：風、地底水波。音量先是 0，由 updateAmbient 每一格慢慢調
+// 雨聲：很多很多小雨滴打在地上、葉子上（每一滴是一個很短、很快消失的「噠」）＋整片的「沙——」
+function rainBuffer(ctx, seconds) {
+  const sr = ctx.sampleRate, n = Math.floor(sr * seconds);
+  const buf = ctx.createBuffer(2, n, sr);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = buf.getChannelData(ch);
+    let lp = 0;
+    for (let i = 0; i < n; i++) { lp += ((Math.random() * 2 - 1) - lp) * 0.35; d[i] = lp * 0.35; }
+    const drops = Math.floor(seconds * 900);
+    for (let k = 0; k < drops; k++) {
+      const at = Math.floor(Math.random() * n), amp = Math.pow(Math.random(), 3) * 0.9 + 0.05;
+      const dec = sr * (0.0008 + Math.random() * 0.002);
+      const f = 1500 + Math.random() * 4500;
+      for (let j = 0; j < dec * 5; j++) {
+        const idx = (at + j) % n;
+        d[idx] += amp * Math.exp(-j / dec) * Math.sin(2 * Math.PI * f * j / sr) * (0.6 + 0.4 * (Math.random() * 2 - 1));
+      }
+    }
+    // 頭尾接起來不要有「喀」一聲
+    const fade = Math.floor(sr * 0.05);
+    for (let i = 0; i < fade; i++) { const w = i / fade; d[i] = d[i] * w + d[n - fade + i] * (1 - w); }
+  }
+  return buf;
+}
+
 function startAmbient(ctx, graph) {
   const wind = loopNoise(ctx, 6, false);
   const windLow = ctx.createBiquadFilter();              // 拿掉 150 Hz 以下（參考錄音的風幾乎沒有這麼低的聲音）
@@ -2312,7 +2447,19 @@ function startAmbient(ctx, graph) {
   water.connect(waterLow).connect(waterTop).connect(waterTone).connect(waterGain).connect(graph.master);
   waterGain.connect(graph.echoSend);
   water.start();
-  return { windTone, windGain, windPan, waterGain, leafGain, leafPan, groundGain, bedGain, bedLow, shakeDepth, machineGain };
+  // 雨聲（在地底聽起來悶悶的：把高音濾掉）
+  const rain = ctx.createBufferSource();
+  rain.buffer = rainBuffer(ctx, 6);
+  rain.loop = true;
+  const rainLow = ctx.createBiquadFilter();
+  rainLow.type = 'highpass'; rainLow.frequency.value = 400;
+  const rainTop = ctx.createBiquadFilter();
+  rainTop.type = 'lowpass'; rainTop.frequency.value = 7000;
+  const rainGain = ctx.createGain();
+  rainGain.gain.value = 0;
+  rain.connect(rainLow).connect(rainTop).connect(rainGain).connect(graph.master);
+  rain.start();
+  return { windTone, windGain, windPan, waterGain, leafGain, leafPan, groundGain, bedGain, bedLow, shakeDepth, machineGain, rainGain, rainTop };
 }
 
 // 放到 3D 位置上（和叫聲一樣：越近越大聲、聽得出左右）
@@ -2487,6 +2634,10 @@ function updateAmbient(dt) {
   A.groundGain.gain.setTargetAtTime(groundLeaves, now, 0.4);
   A.bedGain.gain.setTargetAtTime(rumble, now, 1.2);
   A.machineGain.gain.setTargetAtTime(machine, now, 1.5);
+  const rainVol = WE.sound * weather.rain * (under ? 0.35 : 1);
+  sound.stats.rain = rainVol;
+  A.rainGain.gain.setTargetAtTime(rainVol, now, 0.8);
+  A.rainTop.frequency.setTargetAtTime(under ? 600 : 7000, now, 0.8);
   A.shakeDepth.gain.setTargetAtTime(under ? 0.45 : 0.12, now, 1.2);
   A.bedLow.frequency.setTargetAtTime(under ? 70 : 45, now, 1.2);   // 地底：參考的地鳴り集中在 60～250 Hz，更低的拿掉一些
   if (A.leafPan && tree) {
@@ -2645,6 +2796,7 @@ function startGoing(state, goal, look, label) {
 
 function updateBrain(dt) {
   brain.idle += dt;
+  if (life.stage !== 'alive') { brain.input = dyingInput(); brain.state = 'manual'; return; }   // 臨終：不再聽按鍵，慢慢降下來
   if (brain.disabled || !AU.enabled) { brain.input = null; return; }
   if (split) { brain.input = null; return; }                // 分裂的時候不動
   if (mode === 'sleep') { brain.input = null; if (brain.state !== 'hidden') brain.state = 'manual'; return; }
@@ -2668,6 +2820,25 @@ function updateBrain(dt) {
       brain.state = 'hidden'; brain.input = null;
       daySleep = true; keys.clear(); setMode('sleep');
     }
+    return;
+  }
+
+  // 1b. 下雨了：自己飛去躲雨（你在操控時不搶）；躲好了就停在那裡，雨停了再出來
+  if (raining() && userIdle && brain.state !== 'rain' && brain.state !== 'rainHide') {
+    const s = shelterNear(flight.pos);
+    if (s) startGoing('rain', s.at, null, s.kind === 0 ? '飛去樹冠下躲雨' : s.kind === 2 ? '飛去地底躲雨' : '飛進廢墟裡躲雨');
+  }
+  if (brain.state === 'rain') {
+    if (mode !== 'fly') setMode('fly');
+    brain.input = steerTo(route(brain.goal)).input;
+    if (Math.hypot(...sub(brain.goal, flight.pos)) < 0.9 || brain.timer > AU.seekTimeout) { brain.state = 'rainHide'; brain.timer = 0; }
+    if (!raining() && weather.target === 0) { brain.state = 'manual'; brain.idle = AU.idleDelay; }
+    return;
+  }
+  if (brain.state === 'rainHide') {
+    if (mode !== 'hover') setMode('hover');
+    brain.input = { fwd: 0, turn: 0, climb: 0 };
+    if (weather.rain < 0.1) { brain.state = 'manual'; brain.idle = AU.idleDelay; }   // 雨停了：出來
     return;
   }
 
@@ -2734,8 +2905,189 @@ function brainStatus() {
     case 'explore': return '自己探索中 · 去看看' + brain.label;
     case 'linger': return brain.label === '冷卻池' ? '在冷卻池邊' : '正在看' + brain.label + '…';
     case 'rest': return '自己探索中 · 累了，休息一下';
+    case 'rain': return '下雨了，' + brain.label;
+    case 'rainHide': return '躲雨中（雨停了會出來）';
     default: return null;
   }
+}
+
+// ---------------------------------------------------------------------
+//  輻射：真菌的能量來源（使用者的設定）
+//  牠會發光，是因為和牠共生的真菌會發光；真菌靠輻射發光、長大。
+//  所以待在輻射強的地方（冷卻池、反應爐附近），牠身上真菌的能量會慢慢充滿，光比較亮；
+//  離開太久，能量慢慢用掉，光會暗一點（但不會熄掉）。
+// ---------------------------------------------------------------------
+const RAD = CONFIG.radiation;
+const RAD_SRC = ENV && ENV.radiation ? ENV.radiation.map((r) => ({ p: [r[0], r[1], r[2]], k: r[3], r: r[4] })) : [];
+function radiationAt(p) {
+  let s = RAD.background;
+  for (const q of RAD_SRC) {
+    const d2 = (p[0] - q.p[0]) ** 2 + (p[1] - q.p[1]) ** 2 + (p[2] - q.p[2]) ** 2;
+    s += q.k * Math.exp(-d2 / (q.r * q.r));
+  }
+  return Math.min(1.5, s);
+}
+let lightEnergy = 0.8;              // 身上真菌的能量（0～1），決定牠的光有多亮
+function updateRadiation(dt) {
+  const rad = radiationAt(flight.pos);
+  if (rad > 0.12) lightEnergy += RAD.energyUp * rad * dt;
+  else lightEnergy -= RAD.energyDown * dt;
+  lightEnergy = Math.max(0, Math.min(1, lightEnergy));
+  return rad;
+}
+function radiationText(rad) {
+  const word = rad < 0.08 ? '很弱' : rad < 0.25 ? '弱' : rad < 0.6 ? '中' : '強';
+  return `${word} · 光 ${Math.round(lerp(RAD.minGlow, 1, lightEnergy) * 100)}%`;
+}
+
+// ---------------------------------------------------------------------
+//  生命循環（使用者的設定）
+//  卵 → 幼體 → 成體 → 變老（光變暗、飛得慢）→ 死去：在原地慢慢降到地面，光一閃一閃地熄掉，
+//  身體化成一大片發光真菌（真菌養牠、牠散播真菌、死後又變回真菌）。
+//  最大的孩子會飛過來，接下牠最後的光、長成新的成體，你就換成操控牠（一代接一代）。
+//  沒有孩子的話，那片真菌裡會長出一隻新的幼體。按 G 可以讓牠快速變老。
+// ---------------------------------------------------------------------
+const LF = CONFIG.life;
+const life = { age: 0, gen: 1, fast: false, stage: 'alive', t: 0, scale: 1, heir: null, bloom: null, deaths: 0 };
+const lifeFrac = () => Math.min(1, life.age / LF.lifespanDays);
+const oldness = () => smooth(Math.max(0, Math.min(1, (lifeFrac() - LF.oldAt) / (1 - LF.oldAt))));   // 0 年輕 → 1 很老
+function lifeText() {
+  const day = Math.floor(life.age) + 1;
+  const stage = life.stage !== 'alive' ? '臨終' : life.scale < 0.99 ? '長大中' : oldness() > 0.5 ? '老年' : oldness() > 0 ? '漸漸變老' : '壯年';
+  return `第 ${life.gen} 代 · 第 ${day} 天 · ${stage}${life.fast ? ' ▸▸' : ''}`;
+}
+function toggleFastAging() {
+  if (life.stage !== 'alive') return;
+  life.fast = !life.fast;
+  breedMsg = { text: life.fast ? '快速變老中（再按 G 停止）' : '恢復正常的速度', until: breedClock + 2.5 };
+}
+function belowDistance(p) {
+  return Math.min(rayClearance(p, [0, -1, 0], 60), p[1] - groundHeightAt(p[0], p[2], p[1]));
+}
+function startDying() {
+  life.stage = 'dying'; life.t = 0; life.fast = false;
+  split = null; keys.clear();
+  if (mode !== 'hover') setMode('hover');
+  // 最大（最早孵出來）的孩子是繼承者：飛回來繞著牠
+  life.heir = young.length ? young.reduce((a, b) => (b.age > a.age ? b : a)) : null;
+  if (life.heir) { life.heir.state = 'come'; life.heir.timer = 0; life.heir.comeAt = 0; life.heir.sharing = false;
+    life.heir.orbitA = Math.atan2(life.heir.pos[0] - flight.pos[0], life.heir.pos[2] - flight.pos[2]); }
+  breedMsg = { text: '牠老了……慢慢停了下來', until: breedClock + 4 };
+}
+// 死去的地方長出一大片真菌，孢子一下子散開
+function bloomAt(p) {
+  for (let k = 0; k < LF.bloom; k++) {
+    const a = Math.random() * Math.PI * 2, r = k === 0 ? 0 : 0.6 + Math.random() * 2.2;
+    const q = [p[0] + Math.sin(a) * r, p[1] + 0.5, p[2] + Math.cos(a) * r];
+    q[1] = q[1] - belowDistance(q);
+    const before = fungi.length;
+    seedFungus(q, [0, 1, 0]);
+    const f = fungi.length > before ? fungi[fungi.length - 1] : null;
+    if (f) { f.target = lerp(0.9, FG.maxSize, Math.random()) * (k === 0 ? 1.2 : 1); f.size = f.target * 0.5; f.bright = Math.max(f.bright, 1.6); }   // 一出現就有一半大
+  }
+  for (let k = 0; k < 80 && spores.length < SP.max; k++) {
+    const r = randInSphere();
+    spores.push({ p: [p[0], p[1] + 0.4, p[2]], v: [r[0] * 0.8, 0.3 + Math.abs(r[1]) * 0.6, r[2] * 0.8], age: 0, life: lerp(SP.life[0], SP.life[1], Math.random()), seed: Math.random() });
+  }
+}
+// 換成孩子（或從真菌裡長出來的新幼體）
+function handOver() {
+  const heir = life.heir && young.includes(life.heir) ? life.heir : null;
+  if (heir) {
+    young.splice(young.indexOf(heir), 1);
+    flight.pos = heir.pos.slice(); flight.heading = heir.heading;
+    life.scale = heir.scale;
+  } else {
+    flight.pos = [life.bloom[0], life.bloom[1] + 1.2, life.bloom[2]];
+    life.scale = BR.youngStart;
+  }
+  flight.speed = 0; flight.vy = 0; flight.turn = 0;
+  cam.target = flight.pos.slice();
+  life.age = 0; life.gen += 1; life.stage = 'alive'; life.t = 0; life.heir = null; life.deaths += 1;
+  stamina = 1; lightEnergy = 0.8; exhausted = false;
+  if (mode === 'sleep') setMode('hover');
+  brain.state = 'manual'; brain.input = null; brain.idle = 0;
+  breedMsg = { text: heir ? `第 ${life.gen} 代：牠的孩子接下了牠的光` : `第 ${life.gen} 代：真菌裡長出了新的生命`, until: breedClock + 5 };
+}
+function updateLife(dt) {
+  if (life.stage === 'alive') {
+    const daysPerSecond = life.fast ? LF.lifespanDays / LF.fastSeconds : dayClock.speed / DN.dayLength;
+    life.age += daysPerSecond * dt;
+    // 接手的孩子慢慢長成成體
+    if (life.scale < 1) life.scale = Math.min(1, life.scale + dt * (1 - BR.youngStart) / LF.growTime);
+    if (life.age >= LF.lifespanDays) startDying();
+    return;
+  }
+  life.t += dt;
+  if (life.stage === 'dying' && life.t >= LF.dyingTime) {
+    life.stage = 'passing'; life.t = 0;
+    life.bloom = [flight.pos[0], flight.pos[1] - belowDistance(flight.pos), flight.pos[2]];
+    bloomAt(life.bloom);
+    breedMsg = { text: '牠的身體化成了一片真菌', until: breedClock + 4 };
+  } else if (life.stage === 'passing' && life.t >= LF.passTime) {
+    handOver();
+  }
+}
+// 臨終：慢慢降到地面附近，停在那裡
+function dyingInput() {
+  const below = belowDistance(flight.pos);
+  return { fwd: 0, turn: 0, climb: below > 0.7 ? -Math.min(0.8, 0.15 + below * 0.12) : 0 };   // 離地越高降得越快，快到地面時放慢
+}
+// 這一幀成體的樣子：年紀（光變暗）、能量、臨終（一閃一閃熄掉）、化成真菌（身體縮小消失）、長大中（比較小）
+function lifePose(raw, t) {
+  let glow = lerp(RAD.minGlow, 1, lightEnergy) * (1 - 0.5 * oldness());
+  let s = life.scale;
+  if (life.stage === 'dying') {
+    const d = life.t / LF.dyingTime;
+    const flicker = 0.55 + 0.45 * Math.sin(t * 13) * Math.sin(t * 7.3 + 1.0);
+    glow *= Math.pow(1 - 0.85 * d, 1.5) * lerp(1, flicker, smooth(Math.min(1, d * 1.5)));
+  } else if (life.stage === 'passing') {
+    const d = smooth(Math.min(1, life.t / LF.passTime));
+    glow *= 0.15 * (1 - d);
+    s *= 1 - d;
+  }
+  if (glow > 0.999 && s > 0.999) return raw;
+  s = Math.max(0.001, s);
+  const c = flight.pos;
+  const S = Mat.chain(Mat.translate(c[0], c[1], c[2]), Mat.scale(s), Mat.translate(-c[0], -c[1], -c[2]));
+  return Object.assign({}, raw, {
+    world: s > 0.999 ? raw.world : raw.world.map((m) => Mat.mul(S, m)),
+    coreI: raw.coreI * glow,
+    glowScale: raw.glowScale * s * lerp(0.5, 1, glow),
+    tendril: [raw.tendril[0], raw.tendril[1], raw.tendril[2], raw.tendril[3] * s],
+    eyeGlow: raw.eyeGlow * glow,
+  });
+}
+
+// ---------------------------------------------------------------------
+//  天氣：偶爾下雨（按 Y 也可以切換）
+//  下雨時：雨絲、天色變暗、霧變濃、地面和牆變濕（變暗、有反光、積水上有漣漪）、雨聲；
+//  牠和幼體會找地方躲雨（樹冠下、陽台下、地底），真菌變得更亮（使用者的設定）
+// ---------------------------------------------------------------------
+const WE = CONFIG.weather;
+const weather = { rain: 0, wet: 0, target: 0, clock: 0, next: lerp(WE.every[0], WE.every[1], Math.random()), until: 0 };
+function toggleRain() {
+  if (weather.target > 0) { weather.target = 0; weather.next = weather.clock + lerp(WE.every[0], WE.every[1], Math.random()); }
+  else { weather.target = 1; weather.until = weather.clock + lerp(WE.length[0], WE.length[1], Math.random()); }
+  breedMsg = { text: weather.target ? '開始下雨了' : '雨要停了', until: breedClock + 2.5 };
+}
+function updateWeather(dt) {
+  weather.clock += dt;
+  if (weather.target === 0 && weather.clock >= weather.next) { weather.target = 1; weather.until = weather.clock + lerp(WE.length[0], WE.length[1], Math.random()); }
+  if (weather.target === 1 && weather.clock >= weather.until) { weather.target = 0; weather.next = weather.clock + lerp(WE.every[0], WE.every[1], Math.random()); }
+  weather.rain += Math.sign(weather.target - weather.rain) * Math.min(Math.abs(weather.target - weather.rain), dt / WE.fade);
+  // 地面：下雨時很快變濕，雨停之後慢慢乾
+  weather.wet = weather.rain > weather.wet ? Math.min(weather.rain, weather.wet + dt / 8) : Math.max(weather.rain, weather.wet - dt / WE.dryTime);
+}
+const raining = () => weather.rain > WE.shelterAt;
+// 離 p 最近的躲雨地點（樹冠下、陽台下、地底）
+function shelterNear(p) {
+  let best = null, bd = Infinity;
+  for (const s of shelters()) {
+    const d = Math.hypot(s.at[0] - p[0], s.at[2] - p[2]) + Math.abs(s.at[1] - p[1]) * 1.5 + (s.kind === 2 ? 25 : 0);
+    if (d < bd) { bd = d; best = s; }
+  }
+  return best;
 }
 
 // ---------------------------------------------------------------------
@@ -2784,10 +3136,19 @@ function skyState(phase) {
   horizon = mix3(horizon, DN.duskHorizon, twi * 0.75);
   let top = mix3(DN.nightTop, DN.dayTop, day);
   top = mix3(top, DN.duskTop, twi * 0.5);
+  // 下雨：天色變灰變暗、陽光（月光）變弱
+  const r = weather.rain;
+  if (r > 0) {
+    const grey = [0.33, 0.35, 0.38].map((x) => x * lerp(0.08, 1, day));
+    top = mix3(top, grey.map((x) => x * 0.85), r * 0.85);
+    horizon = mix3(horizon, grey, r * 0.8);
+    lightColor = lightColor.map((x) => x * (1 - 0.7 * r));
+  }
   return {
+    rain: r,
     sunDir, moonDir, day, twi, lightDir, lightColor, top, horizon,
     fogColor: horizon,
-    skyAmb: mix3(E.skyAmbient, DN.daySkyAmbient, day),
+    skyAmb: mix3(E.skyAmbient, DN.daySkyAmbient, day).map((x) => x * (1 - 0.3 * r)),
     groundAmb: mix3(E.groundAmbient, DN.dayGroundAmbient, day),
   };
 }
@@ -2810,10 +3171,11 @@ function staminaVigor() {
 
 function updateStamina(dt) {
   const ST = CONFIG.stamina;
+  if (life.stage !== 'alive') return;
   if (mode === 'sleep') {
     if (sleepBlend > 0.95) stamina += ST.sleepRecover * dt;      // 真的睡著了才開始恢復
   } else if (flight.moving) {
-    stamina -= ST.flyDrain * dt * (isDaytime() ? DN.dayDrainMul : 1);   // 白天硬要飛，很耗體力
+    stamina -= ST.flyDrain * dt * (isDaytime() ? DN.dayDrainMul : 1) * (1 + oldness());   // 白天硬要飛，很耗體力；老了也比較容易累
   } else if (mode === 'fly') {
     stamina -= ST.flyIdleDrain * dt * (isDaytime() ? DN.dayDrainMul : 1);
   } else {
@@ -3150,12 +3512,15 @@ function seedFungus(p, n) {
   if (inPoolXZ(p[0], p[2]) && p[1] < POOL.water_y + 0.05) return;     // 掉進水裡的孢子長不出真菌
   for (const f of fungi) {
     const d = Math.hypot(f.p[0] - p[0], f.p[1] - p[1], f.p[2] - p[2]);
-    if (d < FG.mergeDist && dot(f.n, n) > 0.8) { f.target = Math.min(FG.maxSize, f.target + FG.growPerSpore); return; }
+    // 輻射越強，多落一顆孢子長得越多
+    if (d < FG.mergeDist && dot(f.n, n) > 0.8) { f.target = Math.min(FG.maxSize, f.target + FG.growPerSpore * lerp(RAD.fungusGrowth[0], RAD.fungusGrowth[1], Math.min(1, f.rad || 0)) * (1 + 0.5 * weather.rain)); return; }
   }
   if (fungi.length >= FG.max) return;
-  fungi.push({ p: p.slice(), n: n.slice(), size: 0, target: lerp(FG.startSize[0], FG.startSize[1], Math.random()), seed: Math.random() });
+  const rad = radiationAt(p);
+  fungi.push({ p: p.slice(), n: n.slice(), size: 0, target: lerp(FG.startSize[0], FG.startSize[1], Math.random()), seed: Math.random(), rad,
+               bright: lerp(RAD.fungusGlow[0], RAD.fungusGlow[1], Math.min(1, rad)) });
 }
-const FUNGUS_FLOATS = 8;
+const FUNGUS_FLOATS = 9;
 const fungusCpu = new Float32Array(FG.max * FUNGUS_FLOATS);
 const fungusBuf = gl.createBuffer();
 gl.bindBuffer(gl.ARRAY_BUFFER, fungusBuf);
@@ -3172,7 +3537,7 @@ gl.bindVertexArray(fungusVao);
   const stride = FUNGUS_FLOATS * 4;
   gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 0);    // 位置
   gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, stride, 12);   // 朝向
-  gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 2, gl.FLOAT, false, stride, 24);   // 大小、種子
+  gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.FLOAT, false, stride, 24);   // 大小、種子、亮度
   for (const a of [1, 2, 3]) gl.vertexAttribDivisor(a, 1);
 }
 gl.bindVertexArray(null);
@@ -3180,11 +3545,13 @@ gl.bindVertexArray(null);
 function updateFungi(dt) {
   for (let k = 0; k < fungi.length; k++) {
     const f = fungi[k];
-    f.size += (f.target - f.size) * (1 - Math.exp(-FG.growSpeed * dt));
+    // 輻射越強長得越快；下雨時也長得比較好
+    const grow = FG.growSpeed * lerp(RAD.fungusGrowth[0], RAD.fungusGrowth[1], Math.min(1, f.rad || 0)) * (1 + 0.5 * weather.rain);
+    f.size += (f.target - f.size) * (1 - Math.exp(-grow * dt));
     const o = k * FUNGUS_FLOATS;
     fungusCpu[o] = f.p[0]; fungusCpu[o + 1] = f.p[1]; fungusCpu[o + 2] = f.p[2];
     fungusCpu[o + 3] = f.n[0]; fungusCpu[o + 4] = f.n[1]; fungusCpu[o + 5] = f.n[2];
-    fungusCpu[o + 6] = f.size; fungusCpu[o + 7] = f.seed;
+    fungusCpu[o + 6] = f.size; fungusCpu[o + 7] = f.seed; fungusCpu[o + 8] = f.bright || 1;
   }
   gl.bindBuffer(gl.ARRAY_BUFFER, fungusBuf);
   gl.bufferSubData(gl.ARRAY_BUFFER, 0, fungusCpu, 0, fungi.length * FUNGUS_FLOATS);
@@ -3396,6 +3763,9 @@ function frame(now) {
   updateFlight(t, dt);
   updateStamina(dt);
   updateDayNight(dt);
+  updateWeather(dt);
+  const radHere = updateRadiation(dt);
+  updateLife(dt);
   updateFungi(dt);
   updateBreeding(dt);
   const sky = skyState(dayClock.phase);
@@ -3403,9 +3773,10 @@ function frame(now) {
   const aspect = canvas.width / canvas.height;
   const view = Mat.lookAt(eye, cam.target, [0, 1, 0]);
   const proj = Mat.perspective(deg(CONFIG.camera.fov), aspect, 0.1, 600);
-  const pose = animate(t, dt);
-  updateShare(dt, pose);                                 // 分光：尾巴碰尾巴、光流過去
-  pose.reach = shareFx.reach; pose.curl = shareFx.curl; pose.share = shareFx.band;
+  const rawPose = animate(t, dt);
+  updateShare(dt, rawPose);                              // 分光：尾巴碰尾巴、光流過去
+  rawPose.reach = shareFx.reach; rawPose.curl = shareFx.curl; rawPose.share = shareFx.band;
+  const pose = lifePose(rawPose, t);                     // 成體這一幀的樣子：年紀、光的能量、臨終、長大中（幼體用 rawPose）
   const corePos = Mat.apply(pose.world[boneIndex.core], [0, 0, 0]);
   updateSpores(t, dt, pose);
   corePosNow = corePos;
@@ -3426,6 +3797,13 @@ function frame(now) {
   if (mode !== 'sleep' && stamina < CONFIG.stamina.tiredBelow) statusText += ' · 累了';
   const ct = clockText();
   if (clockEl.textContent !== ct) clockEl.textContent = ct;
+  const lt = lifeText();
+  if (lifeEl && lifeEl.textContent !== lt) lifeEl.textContent = lt;
+  const rt = radiationText(radHere);
+  if (radEl && radEl.textContent !== rt) radEl.textContent = rt;
+  if (life.stage === 'dying') statusText = '臨終 · 光慢慢熄滅…';
+  if (life.stage === 'passing') statusText = '化成真菌 · 把光交給下一代';
+  if (weather.rain > 0.15 && mode !== 'sleep' && life.stage === 'alive' && brain.state !== 'rain' && brain.state !== 'rainHide') statusText += ' · 下雨中';
   const fc = fungi.length + ' 片';
   if (fungusEl.textContent !== fc) fungusEl.textContent = fc;
   if (now / 1000 - wakeBlockedAt < 1.5) statusText = '太累了，叫不醒…';
@@ -3455,7 +3833,7 @@ function frame(now) {
     gl.uniform3fv(bu.u_top, sky.top); gl.uniform3fv(bu.u_horizon, sky.horizon);
     gl.uniform3fv(bu.u_sunDir, sky.sunDir); gl.uniform3fv(bu.u_moonDir, sky.moonDir);
     gl.uniform3fv(bu.u_twiColor, DN.duskHorizon);
-    gl.uniform1f(bu.u_day, sky.day); gl.uniform1f(bu.u_twi, sky.twi); gl.uniform1f(bu.u_stars, DN.stars);
+    gl.uniform1f(bu.u_day, sky.day); gl.uniform1f(bu.u_twi, sky.twi); gl.uniform1f(bu.u_stars, DN.stars * (1 - weather.rain));
   }
   gl.bindVertexArray(emptyVao);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -3498,7 +3876,8 @@ function frame(now) {
       gl.uniform4f(eu.u_pool, 1, 0, 1, 0);
       gl.uniform3f(eu.u_caveAmb, 0, 0, 0);
     }
-    gl.uniform1f(eu.u_fogDensity, E.fogDensity);
+    gl.uniform1f(eu.u_fogDensity, E.fogDensity * (1 + (WE.fogMul - 1) * weather.rain));
+    gl.uniform1f(eu.u_wet, weather.wet);
     gl.uniform3fv(eu.u_corePos, corePos);
     gl.uniform3fv(eu.u_coreColor, colors.core);
     gl.uniform1f(eu.u_coreI, pose.coreI);
@@ -3563,7 +3942,7 @@ function frame(now) {
     gl.uniform3fv(fu.u_corePos, corePos);
     gl.uniform1f(fu.u_coreI, pose.coreI);
     gl.uniform1f(fu.u_time, t);
-    gl.uniform1f(fu.u_glow, lerp(FG.glow, FG.dayGlow, sky.day));
+    gl.uniform1f(fu.u_glow, lerp(FG.glow, FG.dayGlow, sky.day) * (1 + WE.fungusBoost * weather.rain));   // 下雨時更亮
     gl.bindVertexArray(fungusVao);
     // 貼在表面上的薄片容易和地面搶「誰在前面」而出現雜點，讓它的深度往鏡頭拉近一點
     gl.enable(gl.POLYGON_OFFSET_FILL);
@@ -3601,9 +3980,9 @@ function frame(now) {
   gl.drawArrays(gl.POINTS, 0, CONFIG.moteCount);
 
   // 3. 生物本體，還有跟著牠的幼體
-  drawCreature(pose, corePos, view, proj, eye, t);
+  if (life.stage !== 'passing' || life.t < LF.passTime * 0.97) drawCreature(pose, corePos, view, proj, eye, t);   // 化成真菌的最後一刻就看不到了
   for (const y of young) {
-    const yp = youngPose(pose, y);
+    const yp = youngPose(rawPose, y);
     drawCreature(yp, Mat.apply(yp.world[boneIndex.core], [0, 0, 0]), view, proj, eye, t);
   }
 
@@ -3639,6 +4018,26 @@ function frame(now) {
   gl.bindVertexArray(sporeVao);
   gl.drawArrays(gl.POINTS, 0, spores.length);
 
+  // 4b. 雨絲（在地底的話看不到）
+  if (weather.rain > 0.01 && !(POOL && inChamber(eye))) {
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.useProgram(progRain.program);
+    const ru = progRain.u;
+    gl.uniformMatrix4fv(ru.u_view, false, view);
+    gl.uniformMatrix4fv(ru.u_proj, false, proj);
+    gl.uniform3fv(ru.u_cam, eye);
+    gl.uniform1f(ru.u_time, t % 1000);
+    gl.uniform1f(ru.u_box, WE.box);
+    gl.uniform1f(ru.u_rain, weather.rain);
+    gl.uniform3fv(ru.u_color, sky.horizon.map((x) => Math.min(1, x * 1.25 + 0.12)));
+    gl.bindVertexArray(emptyVao);
+    gl.drawArrays(gl.LINES, 0, WE.drops * 2);
+    gl.blendFunc(gl.ONE, gl.ONE);                        // 改回加法混合（後面的光暈要用）
+  }
+
   // 5. 核心光暈（會被前面的建築擋住）
   gl.enable(gl.DEPTH_TEST);
   gl.depthMask(false);
@@ -3647,13 +4046,13 @@ function frame(now) {
   gl.uniformMatrix4fv(progGlow.u.u_view, false, view);
   gl.uniformMatrix4fv(progGlow.u.u_proj, false, proj);
   gl.uniform3fv(progGlow.u.u_center, corePos);
-  gl.uniform1f(progGlow.u.u_size, DATA.params.core_radius * 6);
+  gl.uniform1f(progGlow.u.u_size, DATA.params.core_radius * 6 * Math.max(0.05, pose.tendril[3] / rawPose.tendril[3]));
   gl.uniform3fv(progGlow.u.u_color, colors.core);
   gl.uniform1f(progGlow.u.u_int, 0.3 + 0.8 * pose.coreI);
   gl.bindVertexArray(quadVao);
   gl.drawArrays(gl.TRIANGLES, 0, 6);
   for (const y of young) {                              // 幼體的光暈（小、比較暗）
-    const yp = youngPose(pose, y);
+    const yp = youngPose(rawPose, y);
     gl.uniform3fv(progGlow.u.u_center, Mat.apply(yp.world[boneIndex.core], [0, 0, 0]));
     gl.uniform1f(progGlow.u.u_size, DATA.params.core_radius * 6 * y.scale);
     gl.uniform1f(progGlow.u.u_int, (0.3 + 0.8 * yp.coreI) * BR.youngGlow);   // 用幼體自己的亮度（成體睡著時幼體還是醒著的亮度）

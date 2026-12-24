@@ -1178,7 +1178,7 @@ impl Environment {
             .collect();
         format!(
             "{{\"params\":{{\"ground_y\":{},\"flat_radius\":{},\"ground_size\":{},\"ground_grid\":{}}},\
-             \"colliders\":{{\"boxes\":[{}],\"cylinders\":[{}]}},\"landmarks\":[{}],\"shelters\":[{}],\"pool\":{},\"parts\":[{}]}}",
+             \"colliders\":{{\"boxes\":[{}],\"cylinders\":[{}]}},\"landmarks\":[{}],\"shelters\":[{}],\"pool\":{},\"radiation\":[{}],\"parts\":[{}]}}",
             crate::mesh::fmt_f(cfg.ground_y),
             crate::mesh::fmt_f(cfg.flat_radius),
             crate::mesh::fmt_f(cfg.ground_size),
@@ -1188,6 +1188,15 @@ impl Environment {
             self.structures.marks.iter().map(|m| format!("[{},{},{}]", v(m.at), v(m.look), m.kind)).collect::<Vec<_>>().join(","),
             self.structures.shelters.iter().map(|s| format!("[{},{}]", v(s.at), s.kind)).collect::<Vec<_>>().join(","),
             cooling_pool::layout(cfg).to_json(),
+            {
+                // 輻射源：冷卻池裡的用過燃料（燃料架在洞口附近約 60 公尺內）＋核電廠
+                let pl = cooling_pool::layout(cfg);
+                // 燃料架有 60 公尺長：沿著燃料架放四個，池邊每個地方都感覺得到；地面上（隔著泥土）幾乎感覺不到
+                let cz = (pl.pool[2] + pl.pool[3]) * 0.5;
+                let mut src: Vec<(Vec3, f32, f32)> = (0..4).map(|k| (Vec3::new(pl.pool[0] + 8.0 + k as f32 * 16.0, pl.water_y - 5.0, cz), 0.8, 22.0)).collect();
+                src.extend(power_plant::radiation_sources(cfg));
+                src.iter().map(|(p, k, r)| format!("[{},{},{}]", v(*p), f(*k), f(*r))).collect::<Vec<_>>().join(",")
+            },
             parts.join(",")
         )
     }

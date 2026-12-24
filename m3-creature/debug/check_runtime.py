@@ -43,7 +43,12 @@ window.__t = {
   reset() { keys.clear(); flight.speed = 0; flight.vy = 0; flight.turn = 0; stamina = 1; exhausted = false;
             dayClock.frozen = true; dayClock.speed = 1; dayClock.phase = 0; daySleep = false;
             brain.disabled = true; brain.state = 'manual'; brain.input = null;
-            eggs.length = 0; young.length = 0; split = null; breedCooldown = 0; setMode('fly'); },
+            eggs.length = 0; young.length = 0; split = null; breedCooldown = 0;
+            // 生命循環、天氣回到預設（檢查跑很久，不要中途自己下雨、自己老死）
+            life.stage = 'alive'; life.age = 0; life.fast = false; life.scale = 1; life.heir = null; life.t = 0;
+            weather.target = 0; weather.rain = 0; weather.wet = 0; weather.next = 1e9; lightEnergy = 0.8;
+            sleepBlend = 0;   // FIXED(D36): 前一項讓牠睡著的話，這個值只有畫面更新時才會變回來；不歸零，後面直接呼叫 updateFlight 的檢查會以為牠還在睡
+            setMode('fly'); },
 };
 """
 
@@ -260,7 +265,8 @@ CHECKS = [
     info.別處再落一顆 = fungi.length + ' 片';
     const ok = info.有自己去探索 && info.有停下來看 && info.按鍵後 === 'manual（交回給你）'
       && info.狀態 === 'hidden' && parseFloat(info.躲好的時間) < 6 && info.離躲藏點 < 1.2
-      && fungi.length === 2 && Math.abs(fungi[0].target - s0 - CONFIG.fungus.growPerSpore) < 1e-6;
+      // D33 之後：多落一顆孢子長多少，會乘上「輻射越強長越多」的倍數
+      && fungi.length === 2 && Math.abs(fungi[0].target - s0 - CONFIG.fungus.growPerSpore * lerp(RAD.fungusGrowth[0], RAD.fungusGrowth[1], Math.min(1, fungi[0].rad || 0)) * (1 + 0.5 * weather.rain)) < 1e-6;
     fungi.length = 0; __t.reset();
     return { ok, info };
   }"""),
@@ -523,6 +529,89 @@ CHECKS = [
     const tower = COL.cyls.find((c) => c.shell);
     const top = tower.base[1] + tower.height;
     return { ok: FL.ceilingY === 30, info: { 飛行高度上限: FL.ceilingY, 冷卻塔頂端高度: +top.toFixed(1) } };
+  }"""),
+("D33", "輻射：冷卻池、反應爐附近輻射強，起點附近很弱；真菌在輻射強的地方比較亮、長得比較快；待在那裡牠的光（能量）會變強", """async () => {
+    __t.reset();
+    const pool = LANDMARKS.find((m) => m.kind === 5).at;
+    const atPool = [pool[0], POOL.water_y + 1.5, pool[2]];
+    const radPool = radiationAt(atPool), radStart = radiationAt([0, 2, 0]);
+    const arch = RAD_SRC.reduce((a, b) => (b.k >= a.k && b.p[2] < -100 ? b : a));
+    const radArch = radiationAt([arch.p[0] + 30, arch.p[1], arch.p[2] + 45]);
+    // 真菌：一片在池邊、一片在起點附近，長一樣久
+    fungi.length = 0;
+    seedFungus([pool[0], POOL.floor_y + 0.01, pool[2]], [0, 1, 0]);
+    seedFungus([3, groundHeightAt(3, 3, 5) + 0.01, 3], [0, 1, 0]);
+    const [fp, fs] = fungi;
+    fp.target = fs.target = 1.0; fp.size = fs.size = 0.3;
+    for (let i = 0; i < 300; i++) updateFungi(1 / 30);
+    const fungus = { 池邊亮度: fp.bright.toFixed(2), 起點亮度: fs.bright.toFixed(2), 池邊大小: fp.size.toFixed(2), 起點大小: fs.size.toFixed(2) };
+    // 光的能量：在池邊充電，在起點慢慢掉
+    flight.pos = atPool.slice(); lightEnergy = 0.3;
+    for (let i = 0; i < 20; i++) updateRadiation(1);
+    const charged = lightEnergy;
+    flight.pos = [0, 3, 0];
+    for (let i = 0; i < 20; i++) updateRadiation(1);
+    const drained = lightEnergy;
+    fungi.length = 0; __t.reset(); flight.pos = [0, 0, 0];
+    const ok = radPool > 0.6 && radStart < 0.12 && radArch > 0.3 && fp.bright > fs.bright + 0.5 && fp.size > fs.size + 0.05 && charged > 0.5 && drained < charged;
+    return { ok, info: { 池邊輻射: radPool.toFixed(2), 起點輻射: radStart.toFixed(2), 拱頂旁輻射: radArch.toFixed(2), ...fungus, 充電後: charged.toFixed(2), 離開後: drained.toFixed(2) } };
+  }"""),
+
+  ("D34", "生命循環：老死 → 慢慢降到地面 → 化成一片真菌 → 最大的孩子接手（第 2 代，從小長大）；沒有孩子時真菌裡長出新的幼體（第 3 代）", """async () => {
+    __t.reset();
+    fungi.length = 0;
+    const step = (sec) => { for (let i = 0; i < sec * 30; i++) { const dt = 1 / 30; updateBrain(dt); updateFlight(i * dt, dt); updateStamina(dt); updateLife(dt); updateBreeding(dt); updateFungi(dt); } };
+    flight.pos = [4, groundHeightAt(4, 4, 5) + 6, 4]; setMode('hover');
+    spawnStartYoung();
+    const heir = young[0], heirAgeBefore = young.length;
+    life.age = LF.lifespanDays - 0.0001;
+    step(0.2);
+    const sawDying = life.stage === 'dying';
+    step(LF.dyingTime * 0.95);
+    const heightAtDeath = flight.pos[1] - groundHeightAt(flight.pos[0], flight.pos[2], flight.pos[1]);
+    step(LF.dyingTime * 0.1 + 0.2);
+    const sawPassing = life.stage === 'passing', bloom = life.bloom ? life.bloom.slice() : null, fungiAfterBloom = fungi.length;
+    step(LF.passTime + 0.5);
+    const first = { 有臨終: sawDying, 死時離地: heightAtDeath.toFixed(2), 有化成真菌: sawPassing, 真菌片數: fungiAfterBloom, 代: life.gen, 幼體剩: young.length, 孩子接手: !young.includes(heir), 接手時大小: life.scale.toFixed(2) };
+    step(LF.growTime + 1);
+    first.長大後 = life.scale.toFixed(2);
+    // 沒有孩子的情況
+    young.length = 0; fungi.length = 0;
+    life.age = LF.lifespanDays - 0.0001;
+    step(LF.dyingTime + LF.passTime + 1.5);
+    const second = { 代: life.gen, 新幼體大小: life.scale.toFixed(2), 在真菌旁: life.bloom ? Math.hypot(flight.pos[0] - life.bloom[0], flight.pos[2] - life.bloom[2]).toFixed(2) : null };
+    const ok = sawDying && heightAtDeath < 1.3 && sawPassing && fungiAfterBloom >= 5 && first.代 === 2 && first.孩子接手 && life.stage === 'alive'
+      && parseFloat(first.接手時大小) < 0.9 && first.長大後 === '1.00' && second.代 === 3 && parseFloat(second.在真菌旁) < 2.5;
+    fungi.length = 0; __t.reset(); flight.pos = [0, 0, 0]; life.gen = 1;
+    return { ok, info: { 第一次: first, 沒有孩子: second } };
+  }"""),
+
+  ("D35", "下雨：按 Y 開始下雨，雨慢慢變大；沒在操控時牠會飛去躲雨、躲好就待著；雨停了會出來；畫雨的時候沒有錯誤", """async () => {
+    __t.reset();
+    dayClock.phase = 0;
+    flight.pos = [6, groundHeightAt(6, 6, 5) + 4, 6]; setMode('hover');
+    toggleRain();
+    for (let i = 0; i < 12 * 30; i++) updateWeather(1 / 30);
+    const rainUp = weather.rain;
+    brain.disabled = false; brain.idle = 10; brain.state = 'manual';
+    const target = shelterNear(flight.pos);
+    let states = new Set();
+    for (let i = 0; i < 70 * 30; i++) { const dt = 1 / 30; updateWeather(dt); updateBrain(dt); updateFlight(i * dt, dt); updateStamina(dt); states.add(brain.state); if (brain.state === 'rainHide' && i > 30) break; }
+    const dist = Math.hypot(...sub(target.at, flight.pos));
+    const hid = brain.state === 'rainHide';
+    // 幼體下雨時也挑躲雨的地方
+    const yg = youngPickGoal({ pos: flight.pos.slice(), born: [0, 0, 0] });
+    const youngGoesToShelter = Math.hypot(yg[0] - target.at[0], yg[2] - target.at[2]) < 2;
+    // 畫一下雨，看有沒有 WebGL 錯誤
+    await new Promise((r) => setTimeout(r, 800));
+    const glErr = gl.getError();
+    // 雨停
+    weather.target = 0; weather.rain = 0;
+    for (let i = 0; i < 10; i++) updateBrain(1 / 30);
+    const cameOut = brain.state !== 'rainHide';
+    __t.reset(); flight.pos = [0, 0, 0];
+    const ok = rainUp > 0.95 && states.has('rain') && hid && dist < 1.6 && youngGoesToShelter && glErr === 0 && cameOut;
+    return { ok, info: { 雨量: rainUp.toFixed(2), 經過的狀態: [...states].join('→'), 離躲雨點: dist.toFixed(2), 幼體也去躲: youngGoesToShelter, glError: glErr, 雨停出來: cameOut } };
   }"""),
 ]
 
