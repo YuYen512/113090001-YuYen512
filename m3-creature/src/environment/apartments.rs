@@ -109,12 +109,29 @@ fn build_block(cfg: &EnvironmentConfig, b: &Block, rng: &mut Rng, solid: &mut So
             let (y0, y1) = if f == 0 { (0.0, 1.0) } else { (f as f32 * FLOOR_H - 0.5, f as f32 * FLOOR_H + if f == b.floors { 0.6 } else { 1.0 }) };
             for i in 0..b.bays {
                 let fl = floors_at(i);
-                if fl < f || (f > 0 && f < fl && rng.next_f32() < 0.04) {
+                if fl < f || (f > 0 && f < fl && rng.next_f32() < 0.08) {
                     continue;
                 }
                 let top = if f == fl { f as f32 * FLOOR_H + 0.6 } else { y1 };
                 boxy(&mut solid.mesh, bay_x(i), (y0 + top) * 0.5, lz, [BAY * 0.5, (top - y0) * 0.5, 0.14], &panel);
             }
+        }
+    }
+    // 2b. 牆腳的瓦礫（掉下來的牆板碎塊、陽台碎片）和幾塊歪掉快掉下來的牆板
+    let rubble = Surface { color: scale3([0.42, 0.41, 0.39], tint), moss: 0.45, kind: KIND_CONCRETE };
+    for side in [-1.0f32, 1.0] {
+        for _ in 0..b.bays {
+            let p = at(rng.range(-len * 0.5, len * 0.5), rng.range(0.1, 0.5), side * (dep * 0.5 + rng.range(0.5, 4.0)));
+            let a = axes_yaw_tilt(rng.range(0.0, std::f32::consts::TAU), rng.range(-0.5, 0.5), rng.range(-0.5, 0.5));
+            let k = rng.range(0.2, 0.8);
+            add_obox(&mut solid.mesh, p, a, [k * 1.5, k * 0.35, k], &rubble);
+        }
+        for _ in 0..(b.bays / 5).max(1) {
+            let i = (rng.next_f32() * b.bays as f32) as usize % b.bays;
+            let f = 1 + (rng.next_f32() * (floors_at(i).max(2) - 1) as f32) as usize;
+            let t = axes_yaw_tilt(b.yaw_deg.to_radians(), side * rng.range(0.2, 0.5), rng.range(-0.2, 0.2));
+            let p = at(bay_x(i), f as f32 * FLOOR_H + 0.2, side * (dep * 0.5 + 0.45));
+            add_obox(&mut solid.mesh, p, t, [BAY * 0.45, 0.6, 0.12], &panel);
         }
     }
     // 3. 兩端的山牆（實心）

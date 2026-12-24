@@ -971,6 +971,39 @@ void main() {
   } else if (kind < 1.5) {                // 混凝土：斑駁、往下流的污痕
     base *= 0.78 + 0.4 * n;
     base *= 0.8 + 0.25 * noise3(vec3(v_wpos.x * 1.5, v_wpos.y * 0.15, v_wpos.z * 1.5));
+    if (abs(N.y) < 0.7) {
+      // 使用者：牆面太乾淨平整 → 風化幾十年的預鑄板牆
+      // 牆面上的座標（橫向、高度）
+      vec2 fp = abs(N.x) > abs(N.z) ? vec2(v_wpos.z, v_wpos.y) : vec2(v_wpos.x, v_wpos.y);
+      // 1. 一塊塊預鑄板：每塊顏色都有點不一樣，板和板之間有深色的接縫（太遠就淡掉，免得閃爍）
+      vec2 cell = fp / vec2(6.0, 1.2);   // 蘇聯工業建築常見的長條預鑄板
+      vec2 id = floor(cell), f = fract(cell);
+      vec2 fw = fwidth(cell);
+      float far = smoothstep(0.08, 0.3, max(fw.x, fw.y));
+      base *= 0.84 + 0.3 * hash3(vec3(id, 4.2));
+      float seam = max(1.0 - smoothstep(0.0, 0.02 + fw.x, min(f.x, 1.0 - f.x)), 1.0 - smoothstep(0.0, 0.035 + fw.y, min(f.y, 1.0 - f.y)));
+      base *= 1.0 - 0.3 * seam * (1.0 - far);
+      // 2. 往下流的水漬（一條條直的，有長有短）和少數鏽水痕
+      float streak = smoothstep(0.5, 0.95, noise3(vec3(fp.x * 2.6, fp.y * 0.1, 5.0))) * (0.5 + 0.5 * noise3(vec3(fp.x * 0.7, fp.y * 0.5, 6.0)));
+      base = mix(base, base * vec3(0.5, 0.47, 0.42), streak * 0.75);
+      float rs = smoothstep(0.78, 0.95, noise3(vec3(fp.x * 5.0, fp.y * 0.18, 11.0))) * step(0.72, hash3(vec3(floor(fp.x * 0.8), 3.0, 9.1)));
+      base = mix(base, vec3(0.3, 0.15, 0.07), rs * 0.55);
+      // 3. 水泥剝落的坑：露出底下比較暗、比較粗的水泥，坑的邊緣有一點陰影
+      float sp = noise3(v_wpos * 0.75) * 0.6 + noise3(v_wpos * 3.3) * 0.4;
+      float spall = smoothstep(0.66, 0.69, sp);
+      float rim = smoothstep(0.62, 0.66, sp) * (1.0 - spall);
+      base = mix(base, base * 0.6 * (0.75 + 0.5 * noise3(v_wpos * 14.0)), spall);
+      base *= 1.0 - 0.3 * rim;
+      // 坑裡面凹凸不平：把法線稍微打亂，光影就不會是一整片平的
+      N = normalize(N + (vec3(noise3(v_wpos * 9.0), noise3(v_wpos * 9.0 + 3.1), noise3(v_wpos * 9.0 + 7.7)) - 0.5) * (0.25 + 0.6 * spall));
+      // 4. 裂縫：彎彎曲曲的細黑線，只在某些區域
+      float cr = abs(noise3(vec3(fp * 1.3, 2.0)) - 0.5);
+      float crack = (1.0 - smoothstep(0.0, 0.008 + fw.x * 0.3, cr)) * smoothstep(0.6, 0.8, noise3(vec3(fp * 0.25, 8.0)));
+      base *= 1.0 - 0.4 * crack * (1.0 - far);
+      // 5. 牆腳被雨水濺上泥巴（地面附近比較暗、偏褐色；地底的牆不算）
+      float splash = (1.0 - smoothstep(-3.3, -0.8, v_wpos.y)) * step(-4.5, v_wpos.y);
+      base = mix(base, base * vec3(0.6, 0.55, 0.45), splash * (0.6 + 0.4 * noise3(v_wpos * 2.0)));
+    }
   } else if (kind < 2.5) {                // 鏽鐵
     base = mix(base, vec3(0.34, 0.16, 0.07), smoothstep(0.45, 0.75, noise3(v_wpos * 0.9)) * 0.7);
     base *= 0.75 + 0.4 * noise3(v_wpos * 4.0);
@@ -1231,7 +1264,7 @@ const clockEl = document.getElementById('clock');
 const fungusEl = document.getElementById('fungusCount');
 const offspringEl = document.getElementById('offspring');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-24';
+const VIEWER_VERSION = '20261224-25';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {

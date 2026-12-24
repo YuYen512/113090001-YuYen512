@@ -8,10 +8,12 @@
 //!   - 高壓電塔和電線、紅白色的塔式起重機
 
 use super::overgrowth::add_tube;
-use super::{add_beam, add_obox, ground_height};
+use super::{add_beam, add_obox, axes_yaw_tilt, ground_height};
+use crate::hyphae::Rng;
+use crate::mesh::Mesh;
 use super::{BoxCollider, EnvironmentConfig, Landmark, Solid, Surface, KIND_CONCRETE, KIND_METAL};
 use crate::math::Vec3;
-use std::f32::consts::PI;
+use std::f32::consts::{PI, TAU};
 
 const UP: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 };
 const AXES: [Vec3; 3] = [Vec3 { x: 1.0, y: 0.0, z: 0.0 }, UP, Vec3 { x: 0.0, y: 0.0, z: 1.0 }];
@@ -62,10 +64,16 @@ pub fn build(cfg: &EnvironmentConfig, solid: &mut Solid) {
         solid.boxes.push(BoxCollider { center: Vec3::new(cx, g + h * 0.5, cz), axes: AXES, half: [hx, h * 0.5, hz] });
         g
     };
+    let mut rng = Rng(cfg.seed.wrapping_mul(104_729).max(1));
+    let mut ruined = |solid: &mut Solid, cx: f32, cz: f32, hx: f32, h: f32, hz: f32, s: &Surface| {
+        let g = low_ground(cfg, cx, cz, hx, hz);
+        damage(&mut solid.mesh, &mut rng, Vec3::new(cx, g, cz), hx, h, hz, s);
+    };
 
     // 1. 汽輪機廠房：240 公尺長，在反應爐南邊
     let hall_z = pz - 42.0;
     let g = building(solid, px - 10.0, hall_z, 120.0, 30.0, 22.0, &[0.35, 0.62, 0.86], &white);
+    ruined(solid, px - 10.0, hall_z, 120.0, 30.0, 22.0, &white);
     // 牆上的直條（預鑄板的接縫柱）
     for i in 0..=20 {
         let x = px - 130.0 + i as f32 * 12.0;
@@ -78,9 +86,11 @@ pub fn build(cfg: &EnvironmentConfig, solid: &mut Solid) {
     // 2. 反應爐大樓 1～3 號（4 號在拱頂下面）：方方高高的，上面還有一層比較小的
     for &x in &[px - 100.0, px - 45.0, px + 15.0] {
         let g = building(solid, x, pz, 22.0, 42.0, 20.0, &[0.3, 0.55, 0.8], &white);
+        ruined(solid, x, pz, 22.0, 42.0, 20.0, &white);
         add_obox(&mut solid.mesh, Vec3::new(x + 3.0, g + 47.0, pz - 2.0), AXES, [14.0, 5.0, 13.0], &grey);
         // 側面一座比較低的附屬建築
         building(solid, x, pz + 26.0, 16.0, 14.0, 6.0, &[0.6], &grey);
+        ruined(solid, x, pz + 26.0, 16.0, 14.0, 6.0, &grey);
     }
 
     // 3. 紅白相間的通風煙囪：1、2 號之間（細的），3、4 號之間（粗的，外面包著方形鐵架）
@@ -273,5 +283,62 @@ pub fn build(cfg: &EnvironmentConfig, solid: &mut Solid) {
                 add_beam(&mut solid.mesh, p(s as f32 / n as f32), p((s + 1) as f32 / n as f32), 0.08, &wire);
             }
         }
+    }
+}
+
+/// 讓一棟方盒子建築看起來荒廢了幾十年：缺掉的牆板（露出黑黑的洞）、歪掉快掉下來的板子、
+/// 牆腳的瓦礫堆、屋頂上的通風口和管線。g = 地基高度，(hx, h, hz) = 建築的半寬、高、半深。
+fn damage(m: &mut Mesh, rng: &mut Rng, base: Vec3, hx: f32, h: f32, hz: f32, s: &Surface) {
+    let hole = Surface { color: [0.05, 0.05, 0.05], moss: 0.0, kind: KIND_CONCRETE };
+    let rubble = Surface { color: [0.42, 0.41, 0.39], moss: 0.4, kind: KIND_CONCRETE };
+    let vent = Surface { color: [0.36, 0.34, 0.32], moss: 0.2, kind: KIND_METAL };
+    // 四面牆：(牆面中心的偏移, 牆面朝外的方向, 沿著牆的方向, 牆的半長)
+    let faces = [
+        (Vec3::new(0.0, 0.0, hz), Vec3::new(0.0, 0.0, 1.0), Vec3::new(1.0, 0.0, 0.0), hx),
+        (Vec3::new(0.0, 0.0, -hz), Vec3::new(0.0, 0.0, -1.0), Vec3::new(1.0, 0.0, 0.0), hx),
+        (Vec3::new(hx, 0.0, 0.0), Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), hz),
+        (Vec3::new(-hx, 0.0, 0.0), Vec3::new(-1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0), hz),
+    ];
+    for (off, out, along, half) in faces {
+        let axes = [along, UP, out];
+        let area = half * 2.0 * h;
+        // 缺掉的牆板：黑黑的洞（貼在牆面外面一點點）
+        for _ in 0..(area / 90.0) as usize + 1 {
+            let (u, y) = (rng.range(-half + 3.0, half - 3.0), rng.range(2.0, h - 2.0));
+            let (w, hh) = (rng.range(1.5, 3.0), rng.range(0.6, 1.4));
+            add_obox(m, base + off + along * u + UP * y + out * 0.05, axes, [w, hh, 0.06], &hole);
+        }
+        // 歪掉、快掉下來的牆板（一端還掛著，另一端往外翻）
+        for _ in 0..(area / 400.0) as usize + 1 {
+            let (u, y) = (rng.range(-half + 3.0, half - 3.0), rng.range(3.0, h - 1.0));
+            let t = axes_yaw_tilt(0.0, rng.range(0.15, 0.45), rng.range(-0.25, 0.25));
+            let ax = [along * t[0].x + UP * t[0].y + out * t[0].z, along * t[1].x + UP * t[1].y + out * t[1].z, along * t[2].x + UP * t[2].y + out * t[2].z];
+            add_obox(m, base + off + along * u + UP * y + out * 0.45, ax, [rng.range(1.2, 2.6), 0.6, 0.12], s);
+            // 這塊板子原本的位置變成一個洞
+            add_obox(m, base + off + along * u + UP * (y + 0.2) + out * 0.04, axes, [1.4, 0.65, 0.05], &hole);
+        }
+        // 牆腳掉下來的碎塊，堆成一小堆一小堆
+        for _ in 0..(half / 5.0) as usize + 2 {
+            let u = rng.range(-half, half);
+            let n = 3 + (rng.next_f32() * 5.0) as usize;
+            for _ in 0..n {
+                let p = base + off + along * (u + rng.range(-2.0, 2.0)) + out * rng.range(0.4, 3.0) + UP * rng.range(0.3, 0.8);
+                let a = axes_yaw_tilt(rng.range(0.0, TAU), rng.range(-0.5, 0.5), rng.range(-0.5, 0.5));
+                let k = rng.range(0.2, 0.9);
+                add_obox(m, p, a, [k * 1.4, k * 0.4, k], &rubble);
+            }
+        }
+    }
+    // 屋頂上的通風口、機房小屋和管線
+    let roof = base + UP * (h + 0.3);
+    for _ in 0..(hx * hz / 120.0) as usize + 2 {
+        let p = roof + Vec3::new(rng.range(-hx + 2.0, hx - 2.0), 0.0, rng.range(-hz + 2.0, hz - 2.0));
+        let (a, b, c) = (rng.range(0.6, 2.5), rng.range(0.5, 1.8), rng.range(0.6, 2.5));
+        add_obox(m, p + UP * b, AXES, [a, b, c], &vent);
+    }
+    for _ in 0..2 {
+        let z = rng.range(-hz + 2.0, hz - 2.0);
+        let y = rng.range(0.4, 1.0);
+        add_beam(m, roof + Vec3::new(-hx + 1.0, y, z), roof + Vec3::new(hx - 1.0, y, z), 0.35, &vent);
     }
 }
