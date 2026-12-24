@@ -270,6 +270,7 @@ CHECKS = [
     const vertical = (b) => { const k = b.h.indexOf(Math.max(...b.h)); return Math.abs(b.ax[k][1]) > 0.8; };
     const thin = COL.boxes.filter((b) => sorted(b)[0] < 0.1 || sorted(b)[1] < 0.3 || (vertical(b) && sorted(b)[1] < 1.5));
     let snaps = 0, tested = 0, closest = Infinity;
+    const where = [];
     // 每隔幾個挑一個：生物放在它旁邊，鏡頭繞一整圈
     for (let i = 0; i < thin.length; i += Math.max(1, Math.floor(thin.length / 120))) {
       const b = thin[i];
@@ -288,12 +289,14 @@ CHECKS = [
       // 用「到方塊表面的真正距離」：地底廠房的屋頂是一塊很大的板子，用外接圓半徑會把整片地面都當成牆旁邊
       const boxDist = (w) => { const d = [p[0] - w.c[0], p[1] - w.c[1], p[2] - w.c[2]]; let s = 0;
         for (let k = 0; k < 3; k++) { const e = Math.max(Math.abs(d[0] * w.ax[k][0] + d[1] * w.ax[k][1] + d[2] * w.ax[k][2]) - w.h[k], 0); s += e * e; } return Math.sqrt(s); };
-      const realWall = COL.boxes.some((w) => !w.cameraIgnores && boxDist(w) < 6.4);
-      if (snapped && !realWall) snaps++;
+      // FIXED(D31): 圓柱（工廠的斷煙囪、冷卻塔）也是真的牆。原本只看方塊，煙囪旁邊的鏡頭被擋住也算成錯
+      const cylNear = COL.cyls.some((c) => Math.hypot(p[0] - c.base[0], p[2] - c.base[2]) - Math.max(...c.radii) < 6.4 && p[1] < c.base[1] + c.height + 6.4);
+      const realWall = cylNear || COL.boxes.some((w) => !w.cameraIgnores && boxDist(w) < 6.4);
+      if (snapped && !realWall) { snaps++; where.push(b.c.map((v) => v.toFixed(1)).join(',') + ' h ' + b.h.map((v) => v.toFixed(2)).join(',')); }
       if (!realWall) { tested++; closest = Math.min(closest, cam.actual); }
     }
     __t.reset(); flight.pos = [0, 0, 0];
-    return { ok: snaps === 0 && tested >= 10, info: { 測了幾個細的東西旁邊: tested, 突然拉近的次數: snaps } };
+    return { ok: snaps === 0 && tested >= 10, info: { 測了幾個細的東西旁邊: tested, 突然拉近的次數: snaps, 在哪: where.slice(0, 3) } };
   }"""),
 
   ("D16", "地底冷卻池與繁殖：地面擋得住、只有洞口下得去；不在池邊不能分裂；自己飛去池邊分裂、卵黏在池壁水面上方；孵化的幼體會自己到處飛（不是跟著成體）", """async () => {

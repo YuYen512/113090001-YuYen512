@@ -21,6 +21,7 @@ use crate::mesh::Mesh;
 use std::f32::consts::{PI, TAU};
 
 pub mod apartments;
+mod power_plant;
 mod cooling_pool;
 mod overgrowth;
 
@@ -78,6 +79,8 @@ pub struct EnvironmentConfig {
     pub forest: (usize, f32),
     /// 蘇聯式公寓社區（見 apartments.rs）
     pub apartments: Vec<apartments::Block>,
+    /// 核電廠的位置（反應爐那一排的中心，見 power_plant.rs）
+    pub plant: (f32, f32),
 }
 
 impl Default for EnvironmentConfig {
@@ -94,7 +97,8 @@ impl Default for EnvironmentConfig {
                 Ruin { x: 34.0, z: 18.0, width: 22.0, depth: 14.0, floors: 3, yaw_deg: -60.0, collapse_side: -1.0 },
             ],
             factory: (-6.0, -66.0, 6.0),
-            towers: vec![(-75.0, -125.0), (-22.0, -140.0)],
+            // 冷卻塔（蓋到一半就廢棄的那兩座）放在核電廠西北邊，不要擋在廠房正前方
+            towers: vec![(-125.0, -118.0), (-188.0, -132.0)],
             fences: vec![
                 FenceLine { a: (-48.0, -11.0), b: (-6.0, -13.0) },
                 FenceLine { a: (5.0, -13.5), b: (46.0, -9.0) },
@@ -123,7 +127,11 @@ impl Default for EnvironmentConfig {
                 apartments::Block { x: 120.0, z: 120.0, yaw_deg: -25.0, bays: 12, floors: 5, sign: false },
                 apartments::Block { x: -118.0, z: 118.0, yaw_deg: 25.0, bays: 14, floors: 9, sign: false },
                 apartments::Block { x: 0.0, z: 262.0, yaw_deg: 0.0, bays: 20, floors: 12, sign: false },
+                // 核電廠的行政大樓（有空中走廊連到 1 號反應爐）
+                apartments::Block { x: -176.0, z: -197.0, yaw_deg: 90.0, bays: 10, floors: 9, sign: false },
             ],
+            // 使用者：核電廠不只有煙囪，要有廠房 → 汽輪機廠房、四座反應爐、紅白煙囪、拱頂、電塔、起重機
+            plant: (-10.0, -205.0),
         }
     }
 }
@@ -734,6 +742,7 @@ fn build_forest(cfg: &EnvironmentConfig, rng: &mut Rng, solid: &mut Solid, plant
     for b in &cfg.apartments {
         keep_out.push(apartments::footprint(b));
     }
+    keep_out.extend(power_plant::keep_out(cfg));
     let near_fence = |x: f32, z: f32| {
         cfg.fences.iter().any(|f| {
             let (ax, az, bx, bz) = (f.a.0, f.a.1, f.b.0, f.b.1);
@@ -1118,6 +1127,7 @@ pub fn build(cfg: &EnvironmentConfig) -> Environment {
     cooling_pool::carve(&mut structures.mesh, &pool);
     cooling_pool::build(cfg, &mut rng, &mut structures, &mut plants);
     apartments::build(cfg, &mut structures, &mut plants);
+    power_plant::build(cfg, &mut structures);
 
     // 探索點：每塊警告牌前面（從警告牌的四個角算出中心和朝向）
     for q in 0..signs.positions.len() / 4 {

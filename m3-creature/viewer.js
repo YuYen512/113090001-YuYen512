@@ -1231,7 +1231,7 @@ const clockEl = document.getElementById('clock');
 const fungusEl = document.getElementById('fungusCount');
 const offspringEl = document.getElementById('offspring');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-23';
+const VIEWER_VERSION = '20261224-24';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
