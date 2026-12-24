@@ -609,7 +609,7 @@ CHECKS = [
     const dist = Math.hypot(...sub(target.at, flight.pos));
     const hid = brain.state === 'rainHide';
     for (let i = 0; i < 60; i++) animate(i / 30, 1 / 30);
-    const folded = Math.min(wingFold.r, wingFold.l) > deg(CONFIG.wingFold.rainDeg) * 0.8;
+    const folded = rainWrap > 0.99;                        // 翅膀完全包住身體（水滴形）
     // 幼體下雨時也挑躲雨的地方
     const yg = youngPickGoal({ pos: flight.pos.slice(), born: [0, 0, 0] });
     const youngGoesToShelter = Math.hypot(yg[0] - target.at[0], yg[2] - target.at[2]) < 2;

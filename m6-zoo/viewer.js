@@ -48,7 +48,9 @@ const CONFIG = {
     openSpeed: 2.5,            // 張開的速度（慢一點比較自然）
     flapReduce: 0.6,           // 完全收起時，拍動幅度減少多少
     windDeg: 40,               // 起風時翅膀往身體兩側收幾度（風越大收越多；使用者：不用躲、也不倒掛，翅膀收到兩邊就好）
-    rainDeg: 80,               // 躲雨時把翅膀收起來（使用者的設定）
+    rainWrapSpeed: 1.2,
+    // 躲雨時的包法：身體是橫的（不像睡覺倒掛），翅膀只包到身體最寬的地方、貼緊一點，頭那一端才不會凸出來
+    rainWrapFrom: -0.8, rainWrapTo: 0.35, rainWrapGap: 0.04, rainWrapAngle: 2.9,        // 躲雨時用翅膀把身體包起來（和睡覺一樣包法，整個變成水滴形；使用者的設定）的速度
   },
   // 翅膀上的光點與小菌絲（位置和形狀由 Rust 產生，這裡只管亮度）
   wingSpots: {
@@ -1357,6 +1359,7 @@ let mode = CONFIG.startMode;
 let flyBlend = mode === 'fly' ? 1 : 0;
 // FIXED(D36): sleepBlend 只有畫面更新（animate）時才會變；自動檢查直接呼叫 updateFlight 時要先把它歸零（見 debug/check_runtime.py 的 reset）
 let sleepBlend = 0;
+let rainWrap = 0;                  // 躲雨時翅膀包住身體的程度（0 張開 → 1 完全包好，變成水滴形）
 const statusEl = document.getElementById('status');
 const staminaBar = document.getElementById('staminaBar');
 const staminaText = document.getElementById('staminaText');
@@ -1366,7 +1369,7 @@ const offspringEl = document.getElementById('offspring');
 const lifeEl = document.getElementById('lifeText');
 const radEl = document.getElementById('radText');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-27';
+const VIEWER_VERSION = '20261224-28';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
@@ -3252,6 +3255,7 @@ function wingIsClear(root, side, angle) {
   return true;
 }
 
+const WF0 = CONFIG.wingFold;
 function animate(t, dt) {
   // 在空中移動時一定是飛行姿態；停下來後回到選擇的模式
   const SL = CONFIG.sleep;
@@ -3269,6 +3273,11 @@ function animate(t, dt) {
   // 死去：0 = 還活著 → 1 = 躺在地上不動（開始往下掉之後慢慢變成這樣）
   const dead = life.stage === 'passing' ? 1 : life.stage === 'dying' ? smooth(Math.max(0, Math.min(1, (life.t - LF.fallAt) / 2.5))) : 0;
   p.flapAmp *= 1 - dead; p.bob *= 1 - dead;
+  // 躲雨：用翅膀把身體包起來（包法和睡覺一樣，但身體不倒掛），包好時翅膀不拍動
+  const wrapTarget = brain.state === 'rainHide' && life.stage === 'alive' && sk < 0.5 ? 1 : 0;
+  rainWrap += Math.sign(wrapTarget - rainWrap) * Math.min(Math.abs(wrapTarget - rainWrap), dt * WF0.rainWrapSpeed);
+  const wrap = smooth(rainWrap);
+  p.flapAmp *= 1 - wrap;
   // 累了：拍翅變慢、變小，核心的脈動變弱變暗（睡著時不受影響，改成看恢復了多少）
   const vigor = staminaVigor();
   const tired = (1 - vigor) * (1 - sk);
@@ -3335,7 +3344,6 @@ function animate(t, dt) {
     }
     // 起風時：翅膀往身體兩側收一點（風越大收越多），風停了再慢慢張開
     if (sk < 0.5) target = Math.max(target, deg(WF.windDeg) * clamp01((amb.gustNow || 0) / 0.6));
-    if (sk < 0.5 && brain.state === 'rainHide') target = Math.max(target, deg(WF.rainDeg));   // 躲雨：把翅膀收起來
     if (dead > 0) target *= 1 - dead;
     if (target > wingFold[key] && COL && sk < 0.5 && dead < 0.5 && !wingIsClear(root, side, wingFold[key])) {
       wingFold[key] = target;                    // 現在的角度已經碰到東西了：立刻收好，不慢慢收
@@ -3383,7 +3391,7 @@ function animate(t, dt) {
     breath: lerp(0.012 * Math.sin(t * 1.1), 0.02 * Math.sin(breathePhase), sk) * (1 - dead),
     bend: -CONFIG.wingBend * flapVel,
     phase, pulsePhase, pulseFreq: p.flapFreq / N, fly: k, pulseBase: p.pulseBase, pulseAmp: p.pulseAmp, wave,
-    sleep: sk, breathePhase, breatheSpeed, glowScale: lerp(1, SL.glow, sk) * (1 - 0.5 * tired), tendril, tired, shareFlick,
+    sleep: sk, wrap, breathePhase, breatheSpeed, glowScale: lerp(1, SL.glow, sk) * (1 - 0.5 * tired), tendril, tired, shareFlick,
     eyeGlow: CONFIG.eyeSpots.glow * lerp(1, CONFIG.eyeSpots.sleepGlow, sk),
     anchor, anchorYaw,                                  // 幼體借用這一幀的動作時，用來換算位置
   };
@@ -3728,16 +3736,17 @@ function drawCreature(pose, corePos, view, proj, eye, t) {
   gl.uniform1f(u.u_breathePhase, pose.breathePhase);
   gl.uniform1f(u.u_glowScale, pose.glowScale);
   gl.uniformMatrix4fv(u.u_rootModel, false, pose.world[0]);
-  gl.uniform1f(u.u_fold, pose.sleep);
+  gl.uniform1f(u.u_fold, Math.max(pose.sleep, pose.wrap || 0));          // 睡覺或躲雨：翅膀包住身體
+  const rainShare = (pose.wrap || 0) > pose.sleep ? 1 : 0;                  // 躲雨的包法（見 CONFIG.wingFold.rainWrap…）
   gl.uniform4f(u.u_body, BODY.half, BODY.radius, BODY.taper, BODY.maxRaw);
   gl.uniform1f(u.u_bodyFlat, BODY.flatten);
   gl.uniform1f(u.u_tailLift, BODY.tailLift);
-  gl.uniform1f(u.u_wrapFrom, CONFIG.sleep.wrapFrom);
-  gl.uniform1f(u.u_wrapTo, CONFIG.sleep.wrapTo);
+  gl.uniform1f(u.u_wrapFrom, lerp(CONFIG.sleep.wrapFrom, CONFIG.wingFold.rainWrapFrom, rainShare));
+  gl.uniform1f(u.u_wrapTo, lerp(CONFIG.sleep.wrapTo, CONFIG.wingFold.rainWrapTo, rainShare));
   gl.uniform1f(u.u_wingSpan, DATA.params.wing_span);
-  gl.uniform1f(u.u_wrapGap, CONFIG.sleep.wrapGap);
-  gl.uniform1f(u.u_wrapAngle, CONFIG.sleep.wrapAngle);
-  gl.uniform1f(u.u_foldOpacity, lerp(1, CONFIG.sleep.foldedOpacity, pose.sleep));
+  gl.uniform1f(u.u_wrapGap, lerp(CONFIG.sleep.wrapGap, CONFIG.wingFold.rainWrapGap, rainShare));
+  gl.uniform1f(u.u_wrapAngle, lerp(CONFIG.sleep.wrapAngle, CONFIG.wingFold.rainWrapAngle, rainShare));
+  gl.uniform1f(u.u_foldOpacity, lerp(1, CONFIG.sleep.foldedOpacity, Math.max(pose.sleep, pose.wrap || 0)));
   gl.uniform1f(u.u_flySpeed, CONFIG.energy.flySpeed);
   gl.uniform1f(u.u_hoverSpeed, CONFIG.energy.hoverSpeed);
   gl.uniform1f(u.u_fade, CONFIG.energy.fade);
