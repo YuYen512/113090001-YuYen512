@@ -830,6 +830,32 @@ float noise3(vec3 x) {
              mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x), mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y), f.z);
 }
 
+// 葉片卡：在一張正方形裡畫出一片片小葉子（每一格一片，位置、角度、大小都隨機），葉子以外的地方挖空。
+// 卡片外圍是圓的、也有少數空格，所以一叢卡片疊起來，邊緣是一片片參差的葉子，不會是一顆光滑的球。
+// 回傳（有沒有蓋到葉子、這片葉子的編號 0~1、在葉子上的位置 -1 葉柄 → 1 葉尖）
+vec3 leafCard(vec2 uv, float needle) {
+  float cells = mix(6.0, 11.0, needle);
+  vec2 g = uv * cells, ci = floor(g);
+  vec3 best = vec3(0.0);
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    vec2 c = ci + vec2(float(i), float(j));
+    float h1 = hash3(vec3(c, 3.1)), h2 = hash3(vec3(c, 5.7)), h3 = hash3(vec3(c, 9.3));
+    vec2 ctr = c + 0.5 + (vec2(h1, h2) - 0.5) * 0.8;
+    vec2 rel = ctr / cells - 0.5;
+    if (dot(rel, rel) > 0.19 + 0.05 * h2 || h3 < 0.05) continue;
+    float a = h1 * 6.2832 + h2 * 2.0;
+    vec2 d = g - ctr;
+    d = vec2(cos(a) * d.x + sin(a) * d.y, -sin(a) * d.x + cos(a) * d.y);
+    float L = mix(0.7 + 0.3 * h2, 0.95 + 0.3 * h2, needle);      // 葉子長度（針葉比較長）
+    float x = d.x / L;
+    if (abs(x) > 1.0) continue;
+    float w = L * mix(0.5, 0.11, needle) * (1.0 - x * x) * (1.0 - 0.3 * x);   // 靠葉柄那頭比較寬、葉尖尖尖的
+    float m = 1.0 - smoothstep(w * 0.75, w + 0.02, abs(d.y));
+    if (m > best.x) best = vec3(m, h3, x);
+  }
+  return best;
+}
+
 // 月光 + 環境光 + 生物核心的光
 vec3 lit(vec3 N, vec3 base) {
   float moon = max(dot(N, u_moonDir), 0.0);
@@ -874,6 +900,26 @@ vec3 fogged(vec3 c) {
 
 void main() {
   vec3 N = normalize(v_nrm);
+  vec2 uvBlur = fwidth(v_uv);               // 葉片卡用：一個像素跨過卡片的多少（太遠的話葉子比像素還小）
+  if (v_uv.y > 9.5) {                       // 葉片卡（樹冠）
+    float needle = step(19.5, v_uv.y);
+    float cells = mix(6.0, 11.0, needle);
+    vec3 lf = leafCard(vec2(v_uv.x, fract(v_uv.y)), needle);
+    // 遠處葉子比像素還小，會一直閃：改成「蓋住一部分」的點狀透空，看起來像一片模糊的枝葉
+    float far = smoothstep(0.35, 1.1, max(uvBlur.x, uvBlur.y) * cells);
+    float cover = mix(lf.x, 0.6 * step(0.0, 0.45 - length(vec2(v_uv.x, fract(v_uv.y)) - 0.5)), far);
+    float thr = mix(0.5, hash3(vec3(gl_FragCoord.xy, 1.0)), far);
+    if (cover < thr) discard;
+    vec3 c = v_col * (0.8 + 0.4 * lf.y);
+    c = mix(c, c * vec3(1.25, 1.1, 0.7), smoothstep(0.75, 1.0, lf.y) * (1.0 - needle) * (1.0 - far));   // 偶爾幾片比較黃
+    c *= 0.88 + 0.12 * lf.z * (1.0 - far);                                // 葉柄那頭暗一點、葉尖亮一點
+    vec3 col = lit(N, c);                     // N 是「從樹冠中心往外」的方向，整個樹冠才有亮面、暗面
+    vec3 V = normalize(u_camPos - v_wpos);
+    float back = pow(max(dot(-V, u_moonDir), 0.0), 3.0);
+    col += c * u_moonColor * back * 0.5 * (1.0 - underground());          // 逆光時葉子會透光
+    o = vec4(fogged(col), 1.0);
+    return;
+  }
   // FIXED(D11): 原本用「是不是正面」決定要不要翻轉法線，地面的三角形是反面朝上，法線被翻成朝下，
   // 所以地面從來沒被月光（現在加上的太陽）照到，白天也是黑的。改成「朝向鏡頭的那一面」才翻。
   if (dot(N, u_camPos - v_wpos) < 0.0) N = -N;
@@ -1146,7 +1192,7 @@ const clockEl = document.getElementById('clock');
 const fungusEl = document.getElementById('fungusCount');
 const offspringEl = document.getElementById('offspring');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-21';
+const VIEWER_VERSION = '20261224-22';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {

@@ -5,12 +5,12 @@
 //!   - 藤蔓越長越重，把鐵絲網整段拉倒
 //!   - 汽車沉進土裡、鏽穿、長滿苔蘚，草從車子旁邊冒出來
 
-use super::{add_obox, add_quad, add_vine, axes_yaw_tilt, dry_foliage, ground_height, scale3, value_noise};
+use super::{add_obox, add_quad, add_vine, axes_yaw_tilt, dry_foliage, ground_height, scale3};
 use super::{BoxCollider, EnvironmentConfig, Landmark, Shelter, Solid, Surface, KIND_CONCRETE, KIND_METAL, KIND_PLANT};
 use crate::hyphae::Rng;
 use crate::math::Vec3;
 use crate::mesh::Mesh;
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::TAU;
 
 const UP: Vec3 = Vec3 { x: 0.0, y: 1.0, z: 0.0 };
 
@@ -44,31 +44,47 @@ pub(super) fn add_tube(m: &mut Mesh, points: &[Vec3], radii: &[f32], sides: usiz
     }
 }
 
-/// 一團凹凸不平的樹冠（變形過的球）。sway = 被風吹動的程度
-fn add_blob(m: &mut Mesh, rng: &mut Rng, center: Vec3, radius: f32, sway: f32, color: [f32; 3]) {
-    let (rings, segs) = (7usize, 11usize);
-    let start = m.positions.len() as u32;
-    let seed = rng.next_f32() * 100.0;
-    for i in 0..=rings {
-        let th = PI * i as f32 / rings as f32;
-        for j in 0..=segs {
-            let ph = TAU * j as f32 / segs as f32;
-            let dir = Vec3::new(th.sin() * ph.cos(), th.cos(), th.sin() * ph.sin());
-            // 用雜訊讓表面凹凸，底部稍微壓扁
-            let bump = 0.75 + 0.5 * value_noise(dir.x * 2.2 + seed, dir.z * 2.2 + dir.y * 1.7, 77);
-            let flat = if dir.y < 0.0 { 0.7 } else { 1.0 };
-            let p = center + Vec3::new(dir.x * radius * bump, dir.y * radius * bump * flat, dir.z * radius * bump);
-            let shade = 0.8 + 0.35 * value_noise(dir.x * 4.0 + seed, dir.z * 4.0, 78);
-            m.add_vertex_full(p, dir, [0.0, KIND_PLANT], sway, scale3(color, shade));
-        }
+/// 一張「葉片卡」：一個正方形的面，著色器會在上面畫出一片片小葉子，葉子之間挖空（看得到後面）。
+/// 很多張卡交錯疊在一起就是一叢枝葉，邊緣是一片片葉子，不會是一顆光滑的球。
+///   outward：從樹冠中心往外的方向（拿來當明暗的法線，整個樹冠才有立體感）
+///   style：0 闊葉（樺樹、楊樹那種小葉子）、1 針葉（松樹）
+#[allow(clippy::too_many_arguments)]
+fn add_leaf_card(m: &mut Mesh, rng: &mut Rng, at: Vec3, outward: Vec3, size: f32, sway: f32, color: [f32; 3], style: f32) {
+    // 卡片本身的朝向：大致朝外，但每張都歪得不一樣，才不會整整齊齊
+    let rnd = Vec3::new(rng.range(-1.0, 1.0), rng.range(-1.0, 1.0), rng.range(-1.0, 1.0));
+    let n = (outward * 0.6 + rnd * 0.8).normalize_or(outward);
+    let t0 = n.cross(if n.y.abs() < 0.9 { UP } else { Vec3::new(1.0, 0.0, 0.0) }).normalize_or(Vec3::new(1.0, 0.0, 0.0));
+    let b0 = n.cross(t0);
+    let a = rng.range(0.0, TAU);
+    let (t, b) = (t0 * a.cos() + b0 * a.sin(), b0 * a.cos() - t0 * a.sin());
+    let h = size * 0.5;
+    let shade_n = (outward * 0.8 + n * 0.2).normalize_or(outward);
+    // uv.y 的整數部分告訴著色器「這是葉片卡」：10 = 闊葉、20 = 針葉；小數部分是卡片上的位置
+    let off = 10.0 + style * 10.0;
+    let base = m.positions.len() as u32;
+    for (cu, cv) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        let p = at + t * (cu * h) + b * (cv * h);
+        m.add_vertex_full(p, shade_n, [cu * 0.5 + 0.5, off + (cv * 0.5 + 0.5) * 0.999], sway, color);
     }
-    let row = (segs + 1) as u32;
-    for i in 0..rings as u32 {
-        for j in 0..segs as u32 {
-            let a = start + i * row + j;
-            m.add_tri(a, a + row + 1, a + 1);
-            m.add_tri(a, a + row, a + row + 1);
-        }
+    m.add_tri(base, base + 1, base + 2);
+    m.add_tri(base, base + 2, base + 3);
+}
+
+/// 一叢枝葉：在 at 附近疊 count 張葉片卡。越靠近樹冠中心越暗（被外面的葉子擋住光）
+#[allow(clippy::too_many_arguments)]
+fn add_clump(m: &mut Mesh, rng: &mut Rng, at: Vec3, spread: f32, crown: (Vec3, f32), count: usize, size: f32, sway: f32, color: [f32; 3], style: f32) {
+    let (cc, cr) = crown;
+    for _ in 0..count {
+        // 松樹的枝葉是一層層平平的；闊葉樹的一叢比較蓬
+        let (ylo, yhi) = if style > 0.5 { (-0.25, 0.3) } else { (-0.6, 0.8) };
+        let p = at + Vec3::new(rng.range(-1.0, 1.0), rng.range(ylo, yhi), rng.range(-1.0, 1.0)) * spread;
+        let rel = p - cc;
+        // 針葉的枝條比較平，明暗偏向朝上
+        let out = if style > 0.5 { (rel.normalize_or(UP) * 0.5 + UP * 0.6).normalize_or(UP) } else { (rel.normalize_or(UP) + UP * 0.25).normalize_or(UP) };
+        let depth = (rel.length() / cr).clamp(0.0, 1.15);
+        let c = scale3(color, (0.45 + 0.55 * depth) * rng.range(0.85, 1.12));
+        let sz = size * rng.range(0.8, 1.2);
+        add_leaf_card(m, rng, p, out, sz, sway, c, style);
     }
 }
 
@@ -150,20 +166,33 @@ pub(super) fn build_tree(cfg: &EnvironmentConfig, rng: &mut Rng, solid: &mut Sol
 ///   dry：葉子的顏色（0 墨綠 → 1 枯黃，見 dry_foliage）
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_tree_kind(cfg: &EnvironmentConfig, rng: &mut Rng, solid: &mut Solid, plants: &mut Mesh, x: f32, z: f32, height: f32, leaf: f32, dry: f32) {
+    // 每棵樹用自己的亂數（只從世界的亂數拿一次種子），以後調整樹的細節，其他東西（圍欄、瓦礫）才不會跟著變
+    let mut own = Rng(((rng.next_f32() * 16_777_216.0) as u64).wrapping_mul(2_654_435_761) | 1);
+    let rng = &mut own;
     let g = ground_height(cfg, x, z);
     let dead = leaf <= 0.01;
-    // 枯樹的樹皮比較灰白、乾裂，沒什麼苔蘚
+    // 樹種：普里皮亞季現在長滿了樺樹和松樹（參考資料見 debug-log D29），另外一些是一般的闊葉樹
+    let roll = rng.next_f32();
+    let species = if roll < 0.4 { 0 } else if roll < 0.7 { 2 } else { 1 }; // 0 樺樹、1 闊葉樹、2 松樹
     let bark = if dead {
         Surface { color: scale3([0.3, 0.28, 0.25], rng.range(0.85, 1.1)), moss: 0.1, kind: KIND_CONCRETE }
+    } else if species == 0 {
+        // 樺樹：灰白的樹皮
+        Surface { color: scale3([0.55, 0.53, 0.48], rng.range(0.85, 1.05)), moss: 0.15, kind: KIND_CONCRETE }
+    } else if species == 2 {
+        // 松樹：紅褐色的樹皮
+        Surface { color: scale3([0.32, 0.21, 0.14], rng.range(0.85, 1.1)), moss: 0.2, kind: KIND_CONCRETE }
     } else {
         Surface { color: scale3([0.24, 0.2, 0.16], rng.range(0.85, 1.1)), moss: 0.3, kind: KIND_CONCRETE }
     };
 
-    // 樹幹：往上長，微微彎曲，越往上越細
+    // 樹幹：往上長，微微彎曲，越往上越細（松樹比較直、樺樹比較細）
     let segs = 10;
-    let lean = Vec3::new(rng.range(-1.0, 1.0), 0.0, rng.range(-1.0, 1.0)) * (0.08 * height);
+    let lean_k = if species == 2 { 0.03 } else { 0.08 };
+    let lean = Vec3::new(rng.range(-1.0, 1.0), 0.0, rng.range(-1.0, 1.0)) * (lean_k * height);
     let wob = rng.range(0.0, TAU);
-    let base_r = 0.35 + height * 0.018;
+    let thin = [0.75, 1.0, 0.85][species];
+    let base_r = (0.35 + height * 0.018) * thin;
     let trunk_pt = |t: f32| {
         Vec3::new(x, g - 0.6, z)
             + UP * ((height + 0.6) * t)
@@ -189,46 +218,63 @@ pub(super) fn build_tree_kind(cfg: &EnvironmentConfig, rng: &mut Rng, solid: &mu
         solid.boxes.push(BoxCollider { center: (a + b) * 0.5, axes: [ax, ay, az], half: [(b - a).length() * 0.5, r, r] });
     }
 
-    // 樹枝和樹冠：從樹幹上半部往外伸，末端是一團團葉子
-    let leaf_c = dry_foliage(rng, dry);
+    // 樹冠：樹枝 → 小枝 → 小枝上一叢叢的葉片卡
     let crown_r = 2.0 + height * 0.08;
-    let branches = 6 + (rng.next_f32() * 3.0) as usize;
+    let crown_c = if species == 2 { trunk_pt(0.85) } else { trunk_pt(0.72) + UP * (crown_r * 0.25) };
+    let crown = (crown_c, crown_r * 1.1);
+    let style = if species == 2 { 1.0 } else { 0.0 };
+    // 葉子顏色：每一叢都從同一個範圍裡挑，所以同一棵樹上有深有淺（樺樹偏黃一點，松樹偏墨綠）
+    let tree_dry = (dry + [0.1, 0.0, -0.25][species]).clamp(0.0, 1.0);
+    let per_clump = 4 + (4.0 * leaf).round() as usize;
+    let card = [2.0, 2.3, 2.3][species] * (0.8 + height * 0.015);
+    let (t_lo, t_hi) = [(0.4, 0.93), (0.35, 0.9), (0.66, 0.98)][species];
+    let branches = if species == 2 { 12 + (rng.next_f32() * 5.0) as usize } else { 7 + (rng.next_f32() * 3.0) as usize };
     for k in 0..branches {
-        let t = rng.range(0.5, 0.92);
+        let t = t_lo + (t_hi - t_lo) * (k as f32 + rng.range(0.0, 0.8)) / branches as f32;
         let from = trunk_pt(t);
-        let ang = TAU * (k as f32 + rng.range(-0.3, 0.3)) / branches as f32;
-        let dir = (Vec3::new(ang.cos(), rng.range(0.35, 0.9), ang.sin())).normalize_or(UP);
-        let len = crown_r * rng.range(0.7, 1.3) * (1.15 - t * 0.5);
-        let mid = from + dir * (len * 0.5) + UP * (len * 0.12);
-        let end = from + dir * len + UP * (len * 0.2);
+        let ang = TAU * (k as f32 * 0.618 + rng.range(-0.1, 0.1));
+        // 樺樹的枝往上斜、松樹的枝幾乎是平的（越上面越短，整棵樹上窄下寬）
+        let up = match species { 0 => rng.range(0.45, 1.0), 2 => rng.range(-0.1, 0.25), _ => rng.range(0.25, 0.8) };
+        let dir = Vec3::new(ang.cos(), up, ang.sin()).normalize_or(UP);
+        let len = if species == 2 {
+            crown_r * rng.range(0.5, 1.0) * (1.2 - t) * 2.6
+        } else {
+            crown_r * rng.range(0.7, 1.3) * (1.15 - t * 0.5)
+        };
+        let droop = if species == 2 { -0.08 } else { 0.12 };
+        let mid = from + dir * (len * 0.5) + UP * (len * droop);
+        let end = from + dir * len + UP * (len * droop * 1.4);
         let r0 = (base_r * (1.0 - 0.65 * t) * 0.5).max(0.06);
         add_tube(&mut solid.mesh, &[from, mid, end], &[r0, r0 * 0.6, r0 * 0.3], 5, &bark);
-        if dead || rng.next_f32() > leaf {
-            // 枯樹（或這一枝沒有葉子）：分出兩三根細細的小枝，往外、往上岔開
-            for _ in 0..(2 + (rng.next_f32() * 2.0) as usize) {
-                let a2 = ang + rng.range(-0.9, 0.9);
-                let d2 = Vec3::new(a2.cos(), rng.range(0.3, 1.0), a2.sin()).normalize_or(UP);
-                let from2 = mid + (end - mid) * rng.range(0.2, 0.9);
-                let tip2 = from2 + d2 * (len * rng.range(0.3, 0.55));
-                add_tube(&mut solid.mesh, &[from2, tip2], &[r0 * 0.3, r0 * 0.08], 4, &bark);
-            }
-            continue;
+        // 小枝：從樹枝的後半段往外、往上岔開
+        let mut tips = vec![end, mid + (end - mid) * 0.3, from + (mid - from) * 0.6];
+        for _ in 0..(2 + (rng.next_f32() * 2.0) as usize) {
+            let a2 = ang + rng.range(-0.9, 0.9);
+            let d2 = Vec3::new(a2.cos(), rng.range(0.1, 0.9) + droop, a2.sin()).normalize_or(UP);
+            let from2 = mid + (end - mid) * rng.range(0.0, 0.9);
+            let tip2 = from2 + d2 * (len * rng.range(0.3, 0.55));
+            add_tube(&mut solid.mesh, &[from2, tip2], &[r0 * 0.3, r0 * 0.08], 4, &bark);
+            tips.push(tip2);
         }
-        let r_end = crown_r * rng.range(0.45, 0.7) * (0.6 + 0.4 * leaf);
-        add_blob(plants, rng, end, r_end, 0.12, leaf_c);
-        // 躲藏點：葉子團的正下方，被樹冠遮住（天亮時生物會飛來這裡倒掛著睡）
-        let hide = end - UP * (r_end * 0.75 + 1.3);
+        if dead || rng.next_f32() > leaf.max(0.35) {
+            continue; // 枯樹（或這一枝已經枯了）：只剩光禿禿的小枝
+        }
+        // 葉子長在小枝的末端：每個末端一叢
+        for tip in &tips {
+            let n = if rng.next_f32() < leaf + 0.3 { per_clump } else { per_clump / 2 };
+            let col = dry_foliage(rng, tree_dry);
+            add_clump(plants, rng, *tip, card * 0.5, crown, n, card, 0.12, col, style);
+        }
+        // 躲藏點：葉子的正下方，被樹冠遮住（天亮時生物會飛來這裡倒掛著睡）
+        let hide = end - UP * (card * 0.6 + 1.3);
         if hide.y > ground_height(cfg, hide.x, hide.z) + 2.5 {
             solid.shelters.push(Shelter { at: hide, kind: 0 });
         }
-        if rng.next_f32() < 0.6 * leaf {
-            let r_mid = crown_r * rng.range(0.3, 0.45);
-            add_blob(plants, rng, mid + UP * 0.5, r_mid, 0.1, leaf_c);
-        }
     }
-    // 樹頂
-    if !dead && rng.next_f32() < 0.3 + 0.7 * leaf {
-        add_blob(plants, rng, trunk_pt(1.0) + UP * 0.3, crown_r * 0.75 * (0.6 + 0.4 * leaf), 0.14, leaf_c);
+    // 樹頂也有一叢
+    if !dead && rng.next_f32() < 0.4 + 0.6 * leaf {
+        let col = dry_foliage(rng, tree_dry);
+        add_clump(plants, rng, trunk_pt(1.0) + UP * 0.3, card * 0.5, crown, per_clump + 1, card, 0.14, col, style);
     }
     // 爬上樹幹的藤（枯樹比較少）
     if !dead || rng.next_f32() < 0.3 {
