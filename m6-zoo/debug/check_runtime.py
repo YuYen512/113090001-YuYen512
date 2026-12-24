@@ -439,7 +439,7 @@ CHECKS = [
                  && cave.wind === 0 && cave.creaks === 0 && cave.drips >= 1 && cave.drips <= 4 && !err, info };
   }"""),
 
-  ("D24", "和其他個體、環境的互動：呼喚之後幼體會飛回成體身邊、繞一繞再自己散開；起風時翅膀往兩側收，風停了再張開", """async () => {
+  ("D24", "和其他個體、環境的互動：呼喚之後幼體會飛回成體身邊、繞一繞再自己散開；起風時成體停止飛行、在空中漂浮（翅膀不收），風停了繼續飛", """async () => {
     const info = {};
     __t.reset(); flight.pos = [0, 4, 0]; setMode('hover');
     const step = (sec, each) => { for (let i = 0; i < sec * 60; i++) { const dt = 1 / 60; updateFlight(i * dt, dt); updateStamina(dt); updateBreeding(dt); const pose = animate(i * dt, dt); updateAmbient(dt); if (each) each(pose); } };
@@ -459,17 +459,23 @@ CHECKS = [
     info.之後散開到 = far.map((v) => v.toFixed(1)).join('、') + ' 公尺';
     const callOk = closest.every((v) => v < 3.5 && v > 1.5) &&   // 飛回來，但不會鑽進成體的身體
       circled.every((v) => v > 3) && far.every((v) => v > 5);
-    // 起風：翅膀往兩側收；風停了再張開
-    young.length = 0; flight.pos = [0, 6, 0];
-    amb.gustAt = amb.clock + 0.5; amb.gustLen = 16; amb.gustPower = 1;
-    let maxFold = 0; step(9, () => { maxFold = Math.max(maxFold, wingFold.r, wingFold.l); });
+    // 起風（D40 改的設定）：自己探索的時候遇到起風，停止飛行、在空中漂浮，翅膀不收；風停了繼續飛
+    young.length = 0; flight.pos = [0, 6, 0]; dayClock.phase = 0;
+    brain.disabled = false; brain.idle = 10; startGoing('explore', [40, 6, 0], [40, 6, 0], '測試'); setMode('fly');
+    const stepB = (sec, each) => { for (let i = 0; i < sec * 60; i++) { const dt = 1 / 60; updateBrain(dt); updateFlight(i * dt, dt); updateStamina(dt); animate(i * dt, dt); updateAmbient(dt); if (each) each(); } };
+    stepB(1);
+    amb.gustAt = amb.clock + 0.2; amb.gustLen = 12; amb.gustPower = 1;
+    let maxFold = 0, held = false, slowest = 9;
+    stepB(7, () => { maxFold = Math.max(maxFold, wingFold.r, wingFold.l); if (brain.windHold) { held = true; slowest = Math.min(slowest, flight.speed); } });
+    const modeInWind = mode;
     amb.gustAt = amb.clock + 999; amb.gustLen = 1;
-    step(12);
-    const after = Math.max(wingFold.r, wingFold.l);
-    info.起風時翅膀收了 = (maxFold * 180 / Math.PI).toFixed(0) + ' 度';
-    info.風停後 = (after * 180 / Math.PI).toFixed(0) + ' 度';
-    __t.reset(); flight.pos = [0, 0, 0];
-    return { ok: callOk && maxFold > 25 * Math.PI / 180 && after < 5 * Math.PI / 180, info };
+    stepB(3);
+    const resumed = brain.state === 'explore' && !brain.windHold && mode === 'fly';
+    info.起風時停下來 = held; info.起風時的模式 = modeInWind; info.起風時速度 = slowest.toFixed(2);
+    info.翅膀收了 = (maxFold * 180 / Math.PI).toFixed(0) + ' 度';
+    info.風停後繼續飛 = resumed;
+    brain.disabled = true; __t.reset(); flight.pos = [0, 0, 0];
+    return { ok: callOk && held && modeInWind === 'hover' && slowest < 0.3 && maxFold < 3 * Math.PI / 180 && resumed, info };
   }"""),
 
   ("D25", "分光：呼喚之後，幼體飛回來和成體尾巴碰尾巴；成體先閃 → 光流過成體尾巴 → 流進幼體尾巴 → 幼體再閃；幼體不會因此突然長大", """async () => {
