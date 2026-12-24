@@ -1383,7 +1383,7 @@ const offspringEl = document.getElementById('offspring');
 const lifeEl = document.getElementById('lifeText');
 const radEl = document.getElementById('radText');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-42';
+const VIEWER_VERSION = '20261224-43';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
@@ -3309,17 +3309,17 @@ const tourEase = (a, b, k) => a + (b - a) * k;
 // 樹冠的位置（大約是樹幹七成高的地方）：樹葉沒有碰撞形狀，鏡頭要自己避開
 const TREE_CROWNS = LANDMARKS.filter((m) => m.kind === 0).map((m) => m.look);
 function crownBlocks(from, to) {
+  // FIXED(D50): 樹冠用「直立的圓柱」來算（半徑 4.2 公尺、樹冠中心往下 3 到往上 5.5 公尺），原本用半徑 3.2 的球太小，
+  //   葉子伸出去的部分擋住了也不知道（使用者：停下來漂浮那一幕被樹擋住）
   const d = sub(to, from), L = Math.hypot(...d);
-  for (const c of TREE_CROWNS) {
-    const t = Math.max(0, Math.min(1, dot(sub(c, from), d) / (L * L)));
-    if (t * L < 1.2) continue;                                  // 牠自己躲的那棵樹的正下方不算
-    const q = [from[0] + d[0] * t, from[1] + d[1] * t, from[2] + d[2] * t];
-    if (Math.hypot(...sub(q, c)) < 3.2) return true;
-  }
-  // 樹幹也會擋（樹冠下面那一段）：視線上每隔 0.5 公尺看一下，離樹幹 0.9 公尺內就算擋住
-  for (let t = 0.2; t <= L; t += 0.5) {
+  for (let t = 1.2; t <= L; t += 0.4) {
     const q = [from[0] + d[0] * t / L, from[1] + d[1] * t / L, from[2] + d[2] * t / L];
-    for (const c of TREE_CROWNS) if (q[1] < c[1] && Math.hypot(q[0] - c[0], q[2] - c[2]) < 0.9) return true;
+    for (const c of TREE_CROWNS) {
+      const h = Math.hypot(q[0] - c[0], q[2] - c[2]);
+      if (q[1] < c[1] && h < 0.9) return true;                         // 樹幹
+      if (h < 4.2 && q[1] > c[1] - 3 && q[1] < c[1] + 5.5
+        && Math.hypot(from[0] - c[0], from[2] - c[2]) > 4.2) return true;   // 樹冠（牠自己躲在下面的那棵樹不算）
+    }
   }
   return false;
 }
@@ -3345,15 +3345,20 @@ const TOUR = [
       return u < 10 ? '這是我的生物：半透明的水滴形身體，\n裡面是發光的核心，和像血管一樣的菌絲'
         : '翅膀上有光點和小菌絲，後面有長長的尾巴；\n核心的光會一亮一暗地脈動';
     } },
-  { name: '飛行與漂浮', dur: 26, enter() { tour.wp = 0; tour.speedMul = 1.8; },
+  { name: '飛行與漂浮', dur: 26, enter() { tour.wp = 0; tour.speedMul = 1.8; tour.hoverYaw = undefined; },
     step(u, dt) {
       tourTime(21.6, 21.8, u, 26);
       // 依序飛過附近幾個晚上的場景（使用者：飛行的畫面多換幾個場景，帶到晚上的建築、廢墟）
       const W = tour.spots.flyRoute;
-      if (u < 23 && tour.wp < W.length) {
-        if (tourFly(W[tour.wp]) < 3.5) tour.wp++;
-      } else { tour.speedMul = 1; if (tourFly(tour.spots.sow) < 1.5 || u > 25) tourHover(); }
-      tour.cam = { yaw: flight.heading + Math.PI + 0.5 + 0.35 * Math.sin(u * 0.25), pitch: 0.26, dist: 9.5 };   // 拉高拉遠一點：建築的輪廓襯著夜空
+      if (u < 23) {
+        if (tour.wp < W.length) { if (tourFly(W[tour.wp]) < 3.5) tour.wp++; } else tourFly(tour.spots.sow);
+        tour.cam = { yaw: flight.heading + Math.PI + 0.5 + 0.35 * Math.sin(u * 0.25), pitch: 0.26, dist: 9.5 };   // 拉高拉遠一點：建築的輪廓襯著夜空
+      } else {
+        // FIXED(D50): 停下來漂浮：就在原地停下（不再轉彎飛向下一個地點），鏡頭固定在一個看得到牠、沒被樹擋住的角度
+        tour.speedMul = 1; tourHover();
+        if (tour.hoverYaw === undefined) tour.hoverYaw = clearYaw(flight.pos, cam.yaw, 0.26, 9.5);
+        tour.cam = { yaw: tour.hoverYaw, pitch: 0.26, dist: 9.5 };
+      }
       return u < 23 ? '在夜晚的廢墟之間飛行：\n拍翅的時候，光會從核心沿著菌絲傳到翅尖' : '停下來的時候，會漂浮在空中';
     } },
   { name: '散播孢子、長出真菌', dur: 15, enter() { brain.state = 'linger'; tour.speedMul = 1; },
