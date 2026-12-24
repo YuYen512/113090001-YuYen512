@@ -1369,7 +1369,7 @@ const offspringEl = document.getElementById('offspring');
 const lifeEl = document.getElementById('lifeText');
 const radEl = document.getElementById('radText');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-31';
+const VIEWER_VERSION = '20261224-32';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
@@ -3000,7 +3000,7 @@ function startDying() {
   life.heir = young.length ? young.reduce((a, b) => (b.age > a.age ? b : a)) : null;
   if (life.heir) { life.heir.state = 'come'; life.heir.timer = 0; life.heir.comeAt = 0; life.heir.sharing = false;
     life.heir.orbitA = Math.atan2(life.heir.pos[0] - flight.pos[0], life.heir.pos[2] - flight.pos[2]); }
-  breedMsg = { text: '成體老了……慢慢停了下來', until: breedClock + 4 };
+  breedMsg = { text: '老了……慢慢停了下來', until: breedClock + 4 };
 }
 // 死去的地方長出一大片真菌，孢子一下子散開
 function bloomAt(p) {
@@ -3216,27 +3216,27 @@ function tourAngle(a, b, k) { return a + Math.atan2(Math.sin(b - a), Math.cos(b 
 
 // 每一段：名稱、長度（秒）、開始時做什麼、每一幀做什麼（回傳字幕）。字幕用「成體」「幼體」（使用者）
 const TOUR = [
-  { name: '成體的樣子', dur: 20, enter() { tourPlace(tour.spots.p0, tour.spots.face); tourHover(); },
+  { name: '牠的樣子', dur: 20, enter() { tourPlace(tour.spots.p0, tour.spots.face); tourHover(); },
     step(u, dt) {
       tourTime(21.5, 21.6, u, 20); tourHover();
       // 在四周空曠的地方，鏡頭保持距離慢慢繞一圈（使用者：不要突然靠太近）
       tour.cam = { yaw: tour.spots.face + 0.4 + Math.min(1, u / 16) * Math.PI * 2, pitch: 0.12, dist: tourEase(6, 5, smooth(Math.min(1, u / 16))), fixed: true };
-      return u < 10 ? '這是成體：半透明的水滴形身體，裡面是發光的核心，和像血管一樣的菌絲'
-        : '成體的翅膀上有光點和小菌絲，後面有長長的尾巴；核心的光會一亮一暗地脈動';
+      return u < 10 ? '這是我的物種：半透明的水滴形身體，裡面是發光的核心，和像血管一樣的菌絲'
+        : '翅膀上有光點和小菌絲，後面有長長的尾巴；核心的光會一亮一暗地脈動';
     } },
   { name: '飛行與漂浮', dur: 15, enter() {},
     step(u, dt) {
       tourTime(21.6, 21.75, u, 15);
       if (u < 7) tourFly(tour.spots.ruin); else if (u < 13) tourFly(tour.spots.sow); else tourHover();
       tour.cam = { yaw: flight.heading + Math.PI + 0.5, pitch: 0.2, dist: 7 };
-      return u < 13 ? '成體在廢墟之間飛行：拍翅的時候，光會從核心沿著菌絲傳到翅尖' : '停下來的時候，成體會漂浮在空中';
+      return u < 13 ? '在廢墟之間飛行：拍翅的時候，光會從核心沿著菌絲傳到翅尖' : '停下來的時候，會漂浮在空中';
     } },
   { name: '散播孢子、長出真菌', dur: 15, enter() { brain.state = 'linger'; },
     step(u, dt) {
       tourTime(21.75, 22.0, u, 15);
       tourHoverAt(tour.spots.sowLow); brain.state = 'linger';
       tour.cam = { yaw: flight.heading + 1.2, pitch: 0.5, dist: 6 };
-      return u < 7 ? '成體和真菌共生：成體幫真菌散播孢子，孢子慢慢飄落到地上' : '孢子落地的地方，長出發光的真菌';
+      return u < 7 ? '和真菌共生：飛行時幫真菌散播孢子，孢子慢慢飄落到地上' : '孢子落地的地方，長出發光的真菌';
     } },
   { name: '呼喚與分光', dur: 25, enter() {
       brain.state = 'manual';
@@ -3273,8 +3273,8 @@ const TOUR = [
         const a = Math.random() * Math.PI * 2;
         playDrip([flight.pos[0] + Math.sin(a) * (4 + Math.random() * 8), POOL.water_y + 0.2, flight.pos[2] + Math.cos(a) * (4 + Math.random() * 8)]);
       }
-      return u < 11 ? '從洞口下到地底的冷卻池。這裡輻射很強：成體的光來自共生的真菌，真菌的能量來自輻射，所以成體的光慢慢變亮'
-        : u < 22 ? '在冷卻池邊，成體分裂出一顆卵，黏在池壁上' : '卵孵化了，新的幼體飛出來';
+      return u < 11 ? '從洞口下到地底的冷卻池。這裡輻射很強：牠的光來自共生的真菌，真菌的能量來自輻射，所以光慢慢變亮'
+        : u < 22 ? '在冷卻池邊分裂出一顆卵，黏在池壁上' : '卵孵化了，新的幼體飛出來';
     } },
   { name: '起風', dur: 13, enter() { tourPlace(tour.spots.wind, tour.spots.windHeading); tour.gust = false; },
     step(u, dt) {
@@ -3283,7 +3283,7 @@ const TOUR = [
       // 戶外空曠的地方：原本在飛，起風了就停止飛行、在空中漂浮（使用者的設定）；風停了再繼續飛
       if ((amb.gustNow || 0) > 0.2 || (u > 2.5 && u < 9)) tourHover(); else tourFly(tour.spots.windEnd);
       tour.cam = { yaw: flight.heading + 1.1, pitch: 0.12, dist: 6 };
-      return u < 2.5 ? '成體在空曠的地方飛著……' : u < 10.5 ? '起風了：成體停止飛行，在空中漂浮，等風過去' : '風停了，成體繼續飛';
+      return u < 2.5 ? '在空曠的地方飛著……' : u < 10.5 ? '起風了：停止飛行，在空中漂浮，等風過去' : '風停了，繼續飛';
     } },
   { name: '下雨', dur: 25, enter() { weather.target = 1; weather.until = 1e9; weather.rain = Math.max(weather.rain, 0.5); },
     step(u, dt) {
@@ -3302,7 +3302,7 @@ const TOUR = [
       }
       // 鏡頭在樹冠下面，從空地那一側平平地看過去（才不會被樹葉擋住）；躲好之後鏡頭在成體的正側面
       tour.cam = { yaw: tour.spots.treeYaw, pitch: 0.03, dist: brain.state === 'rainHide' ? 4.5 : 6.5, fixed: brain.state === 'rainHide' };
-      return u < 17 ? '下雨了：成體飛到樹下躲雨，用翅膀把身體包成水滴形；雨水讓地上的真菌更亮' : '雨停了，成體張開翅膀飛出來';
+      return u < 17 ? '下雨了：飛到樹下躲雨，用翅膀把身體包成水滴形；雨水讓地上的真菌更亮' : '雨停了，張開翅膀飛出來';
     } },
   { name: '天亮：躲起來睡覺', dur: 15, enter() { brain.state = 'manual'; },
     step(u, dt) {
@@ -3312,9 +3312,9 @@ const TOUR = [
       } else tour.input = { fwd: 0, turn: 0, climb: 0 };
       // 和躲雨不同的視角：從斜前方、稍微低一點往上看倒掛的成體
       tour.cam = { yaw: tour.spots.treeYaw - 0.95, pitch: -0.08, dist: 5.5 };
-      return '天快亮了：成體白天不活動，飛到樹下倒掛著睡覺，翅膀包住身體';
+      return '天快亮了：白天不活動，飛到樹下倒掛著睡覺，翅膀包住身體';
     } },
-  { name: '成體睡覺時的世界', dur: 29, enter() {
+  { name: '牠睡覺時的世界', dur: 29, enter() {
       // 鏡頭的路線：從成體身邊出發 → 樹林 → 公寓社區 → 飯店 → 轉向南邊 → 核電廠 → 飛回成體身邊
       // 每一站鏡頭會慢下來停一下，站和站之間沿著一條平順的曲線飛（使用者：鏡頭切換不太自然）
       const dir = [Math.sin(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), Math.cos(cam.yaw) * Math.cos(cam.pitch)];
@@ -3340,10 +3340,10 @@ const TOUR = [
       const P = (key) => [K[Math.max(0, j - 1)][key], K[j][key], K[j + 1][key], K[Math.min(K.length - 1, j + 2)][key]];
       const cr = (p0, p1, p2, p3, t) => [0, 1, 2].map((i) => 0.5 * (2 * p1[i] + (p2[i] - p0[i]) * t + (2 * p0[i] - 5 * p1[i] + 4 * p2[i] - p3[i]) * t * t + (3 * p1[i] - p0[i] - 3 * p2[i] + p3[i]) * t * t * t));
       tour.eye = cr(...P('eye'), k); tour.look = cr(...P('look'), k);
-      return u < 7 ? '成體睡覺的時候，世界是這個樣子：人類離開之後，樹木長滿了廢墟'
+      return u < 7 ? '牠睡覺的時候，世界是這個樣子：人類離開之後，樹木長滿了廢墟'
         : u < 16 ? '北邊是人類留下的公寓社區，廣場上是屋頂有標語鐵架的飯店'
-        : u < 26 ? '南邊是核電廠：反應爐、紅白煙囪，和罩住 4 號反應爐的拱頂。成體的光，就來自這些輻射'
-        : '傍晚，回到成體身邊';
+        : u < 26 ? '南邊是核電廠：反應爐、紅白煙囪，和罩住 4 號反應爐的拱頂。牠的光，就來自這些輻射'
+        : '傍晚，回到牠身邊';
     } },
   { name: '傍晚醒來', dur: 10, enter() {
       // 從場景巡禮最後的位置接回來：鏡頭的角度、距離和巡禮結束時一樣，不會跳
@@ -3356,7 +3356,7 @@ const TOUR = [
       if (u > 6 && mode === 'sleep') { daySleep = false; brain.state = 'manual'; setMode('hover'); }
       if (mode !== 'sleep') tourHoverAt(tour.spots.treeOut); else tour.input = { fwd: 0, turn: 0, climb: 0 };
       tour.cam = { yaw: tour.spots.treeYaw + 0.1, pitch: 0.06, dist: 6 };
-      return u < 6 ? '傍晚，回到成體身邊' : '天黑了，成體醒來，繼續夜晚的生活';
+      return u < 6 ? '傍晚，回到牠身邊' : '天黑了，牠醒來，繼續夜晚的生活';
     } },
   { name: '一生的結尾', dur: 34, enter() { life.noHandover = true; life.fast = false; tour.ageFrom = Math.max(life.age, LF.lifespanDays * 0.5); },
     step(u, dt) {
@@ -3367,9 +3367,9 @@ const TOUR = [
         if (tourFly(tour.spots.rest) < 1.2) tourHover();
       }
       tour.cam = life.stage === 'alive' ? { yaw: flight.heading + Math.PI + 0.6, pitch: 0.18, dist: 6.5 } : { yaw: tour.spots.restYaw, pitch: 0.55, dist: 5.5, fixed: true };   // 倒下之後：從比較高的地方往下看（廢墟的牆比較不會擋住）
-      return life.stage === 'alive' ? (u < 8 ? '成體慢慢變老：光越來越暗，飛得越來越慢' : '老了的成體，慢慢飛進廢墟裡')
-        : life.stage === 'dying' ? '臨終：光閃了幾下，成體掉到地上，翅膀垂下，光熄滅了'
-        : '地上慢慢長出真菌。真菌養育了成體，成體最後也回到了真菌';
+      return life.stage === 'alive' ? (u < 8 ? '慢慢變老：光越來越暗，飛得越來越慢' : '老了以後，慢慢飛進廢墟裡')
+        : life.stage === 'dying' ? '臨終：光閃了幾下，掉到地上，翅膀垂下，光熄滅了'
+        : '地上慢慢長出真菌。真菌養育了牠，牠最後也回到了真菌';
     } },
 ];
 
