@@ -575,7 +575,9 @@ CHECKS = [
     life.age = LF.lifespanDays - 0.0001;
     step(0.2);
     const sawDying = life.stage === 'dying';
-    step(LF.dyingTime * 0.95);
+    step(LF.fallAt + 4.5);
+    const fungiWhileDying = fungi.length, firstRing = fungi.map((f) => Math.hypot(f.p[0] - flight.pos[0], f.p[2] - flight.pos[2]));
+    step(LF.dyingTime * 0.95 - LF.fallAt - 4.5);
     const heightAtDeath = flight.pos[1] - groundHeightAt(flight.pos[0], flight.pos[2], flight.pos[1]);
     step(LF.dyingTime * 0.1 + 0.2);
     const sawPassing = life.stage === 'passing', bloom = life.bloom ? life.bloom.slice() : null, fungiAfterBloom = fungi.length;
@@ -584,10 +586,12 @@ CHECKS = [
     // 兩片翅膀的翅尖平均比翅根低（牠是側躺的，一邊高一邊低，所以看平均；活著漂浮時翅尖比翅根高）
     const tipDrop = (pose) => ['wing_r', 'wing_l'].map((w, i) => Mat.apply(pose.world[boneIndex[w]], [i ? -1 : 1, 0, 0])[1] - Mat.apply(pose.world[boneIndex[w]], [0, 0, 0])[1]).reduce((a, b) => a + b) / 2;
     const wingDown = tipDrop(deadPose) < 0;
-    const fungiStartSmall = fungi.every((f) => f.size < 0.3);
+    const fungiStartSmall = fungi.every((f) => f.size < 0.3) || fungiWhileDying > 0 && firstRing.every((d) => d > 0.5 && d < 1.4);
     const noShrink = deadPose.world[0] === lifePose(animate(0, 1 / 30), 0).world[0] || life.scale === 1;   // 躺在地上時大小不變
-    step(LF.passTime + 0.5);
-    const first = { 有臨終: sawDying, 死時離地: heightAtDeath.toFixed(2), 有化成真菌: sawPassing, 真菌片數: fungiAfterBloom, 真菌從小長: fungiStartSmall,
+    step(8);
+    const allRings = fungi.map((f) => Math.hypot(f.p[0] - life.bloom[0], f.p[2] - life.bloom[2]));
+    step(Math.max(0.5, LF.passTime + 0.5 - 8));
+    const first = { 有臨終: sawDying, 死時離地: heightAtDeath.toFixed(2), 有化成真菌: sawPassing, 真菌片數: fungiAfterBloom, 真菌從小長: fungiStartSmall, 臨終時已長: fungiWhileDying, 第一圈距離: firstRing.map((d) => d.toFixed(1)).join(','), 最遠: Math.max(...allRings).toFixed(1),
       翅膀垂下: wingDown, 光熄了: deadPose.coreI === 0, 沒縮小: noShrink, 代: life.gen, 幼體剩: young.length, 孩子接手: !young.includes(heir), 接手時大小: life.scale.toFixed(2), 遺體留下: remains.length };
     step(LF.growTime + 1);
     first.長大後 = life.scale.toFixed(2);
@@ -596,7 +600,7 @@ CHECKS = [
     life.age = LF.lifespanDays - 0.0001;
     step(LF.dyingTime + LF.passTime + 1.5);
     const second = { 代: life.gen, 新幼體大小: life.scale.toFixed(2), 在真菌旁: life.bloom ? Math.hypot(flight.pos[0] - life.bloom[0], flight.pos[2] - life.bloom[2]).toFixed(2) : null };
-    const ok = sawDying && heightAtDeath < 1.3 && sawPassing && fungiAfterBloom >= 5 && fungiStartSmall && noShrink && wingDown && first.光熄了 && first.遺體留下 === 1 && first.代 === 2 && first.孩子接手 && life.stage === 'alive'
+    const ok = sawDying && heightAtDeath < 1.3 && sawPassing && fungiAfterBloom >= 5 && fungiStartSmall && fungiWhileDying >= 1 && Math.max(...allRings) > 2.5 && noShrink && wingDown && first.光熄了 && first.遺體留下 === 1 && first.代 === 2 && first.孩子接手 && life.stage === 'alive'
       && parseFloat(first.接手時大小) < 0.9 && first.長大後 === '1.00' && second.代 === 3 && parseFloat(second.在真菌旁) < 2.5;
     fungi.length = 0; __t.reset(); flight.pos = [0, 0, 0]; life.gen = 1;
     return { ok, info: { 第一次: first, 沒有孩子: second } };

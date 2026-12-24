@@ -1383,7 +1383,7 @@ const offspringEl = document.getElementById('offspring');
 const lifeEl = document.getElementById('lifeText');
 const radEl = document.getElementById('radText');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-39';
+const VIEWER_VERSION = '20261224-40';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
@@ -1826,11 +1826,24 @@ function updateYoung(dt) {
       y.timer = (y.timer || 0) + dt;
       // 被呼喚了：回應完飛回成體身邊（come），到了就繞著成體飛一下（circle），再自己散開
       if (y.comeAt && breedClock >= y.comeAt) { y.comeAt = 0; y.state = 'come'; y.timer = 0; y.orbitA = Math.atan2(y.pos[0] - flight.pos[0], y.pos[2] - flight.pos[2]); }
-      if (y.tourHold) {                                  // 導覽的結尾：飛到臨終的成體旁邊停著陪牠（位置由導覽決定）
-        const T = y.tourHold;
-        for (let k = 0; k < 3; k++) y.pos[k] += (T[k] - y.pos[k]) * Math.min(1, dt * 0.9);
-        const faceTo = Math.atan2(flight.pos[0] - y.pos[0], flight.pos[2] - y.pos[2]);
-        y.heading += Math.atan2(Math.sin(faceTo - y.heading), Math.cos(faceTo - y.heading)) * Math.min(1, dt * 1.5);
+      if (y.tourHold) {                                  // 導覽的結尾：飛到臨終的成體旁邊陪牠（位置由導覽決定）
+        // 先在成體旁邊慢慢繞一圈（使用者：臨終的時候幼體可以在旁邊飛一下），繞回來再停在側邊
+        const H = y.tourHold;
+        H.t += dt;
+        const lap = smooth(clamp01((H.t - H.wait) / H.lapTime));
+        const a = H.a0 + lap * Math.PI * 2, bob = 0.25 * Math.sin(H.t * 1.6) * (1 - lap * lap);
+        const T = [H.c[0] + Math.sin(a) * H.r, H.c[1] + bob + 0.3 * Math.sin(lap * Math.PI), H.c[2] + Math.cos(a) * H.r];
+        resolveCollisions(T, 0.5);
+        const before = y.pos.slice();
+        // 速度慢慢變、最快 1.6 公尺／秒（不要一下子衝過來）
+        if (!y.sv) y.sv = [Math.sin(y.heading) * (y.speed || 0), 0, Math.cos(y.heading) * (y.speed || 0)];
+        const want = sub(T, y.pos).map((v) => v * 1.3), wl = Math.hypot(...want);
+        if (wl > 1.6) for (let k = 0; k < 3; k++) want[k] *= 1.6 / wl;
+        for (let k = 0; k < 3; k++) { y.sv[k] += (want[k] - y.sv[k]) * ease(2.5, dt); y.pos[k] += y.sv[k] * dt; }
+        const mv = Math.hypot(y.pos[0] - before[0], y.pos[2] - before[2]) / Math.max(dt, 1e-4);
+        // 飛的時候頭朝飛的方向，慢下來就轉頭看著成體
+        const faceTo = mv > 0.35 ? Math.atan2(y.pos[0] - before[0], y.pos[2] - before[2]) : Math.atan2(flight.pos[0] - y.pos[0], flight.pos[2] - y.pos[2]);
+        y.heading += Math.atan2(Math.sin(faceTo - y.heading), Math.cos(faceTo - y.heading)) * Math.min(1, dt * 2);
         y.speed = 0; y.vy = 0; input = { fwd: 0, turn: 0, climb: 0 };
       } else if (y.sharing) {                                   // 分光中：幼體躲到成體的翅膀下面、稍微偏後，像依偎在成體旁邊被保護著
         // （使用者：再靠近一點，在翅膀下面、後面一點；成體把尾巴柔軟地捲過去碰幼體的尾巴。位置用程式算過：
@@ -1842,13 +1855,18 @@ function updateYoung(dt) {
         const faceTo = flight.heading + side * deg(10);  // 頭朝同一個方向（稍微往外一點點）
         y.nestGap = Math.hypot(...sub(target, y.pos)) + Math.abs(Math.atan2(Math.sin(faceTo - y.heading), Math.cos(faceTo - y.heading)));   // 還差多少才待好
         // 分光時不用自己找路：直接平順地滑到位置、轉好方向（不然轉向和對齊會互相拉扯）
-        for (let k = 0; k < 3; k++) y.pos[k] += (target[k] - y.pos[k]) * Math.min(1, dt * 1.8);
-        y.heading += Math.atan2(Math.sin(faceTo - y.heading), Math.cos(faceTo - y.heading)) * Math.min(1, dt * 2.5);
+        // FIXED(D46): 滑過去的速度接著原本飛的速度、慢慢變，最快 1 公尺／秒（使用者：傳送能量時幼體還是會瞬間加速）
+        if (!y.sv) y.sv = [Math.sin(y.heading) * (y.speed || 0), y.vy || 0, Math.cos(y.heading) * (y.speed || 0)];
+        const want = sub(target, y.pos).map((v) => v * 1.2), wl = Math.hypot(...want);
+        if (wl > 1.0) for (let k = 0; k < 3; k++) want[k] *= 1.0 / wl;
+        for (let k = 0; k < 3; k++) { y.sv[k] += (want[k] - y.sv[k]) * ease(3, dt); y.pos[k] += y.sv[k] * dt; }
+        y.heading += Math.atan2(Math.sin(faceTo - y.heading), Math.cos(faceTo - y.heading)) * Math.min(1, dt * 1.6);
         y.speed = 0; y.vy = 0;
         input = { fwd: 0, turn: 0, climb: 0 };
         y.timer = Math.min(y.timer, 0.5);                // 分完光才開始算繞圈的時間
         y.boost = 1;
       } else if (y.state === 'come' || y.state === 'circle') {
+        y.sv = null;
         if (y.state === 'circle') y.orbitA += dt * 0.8;
         const R = BR.circleRadius * (0.85 + 0.3 * Math.sin(y.born[0] * 3.1));
         const target = [flight.pos[0] + Math.sin(y.orbitA) * R, flight.pos[1] + 0.3 + 0.35 * Math.sin(y.timer * 1.3 + y.born[2]), flight.pos[2] + Math.cos(y.orbitA) * R];
@@ -1897,7 +1915,10 @@ function updateYoung(dt) {
       const d = sub(y.pos, c), L = Math.hypot(...d);
       if (L < minD && L > 1e-4) for (let k = 0; k < 3; k++) y.pos[k] = c[k] + d[k] / L * minD;
     };
-    keepOff(flight.pos, y.sharing ? 0.95 : 1.6 + r);          // 分光時可以依偎得比較近
+    // 分光時可以依偎得比較近；分完光要拉開距離時慢慢退開（不然會被一下子推開，看起來像突然加速）
+    const keepWant = y.sharing || y.tourHold ? 0.95 : 1.6 + r;
+    y.keepD = y.keepD === undefined || keepWant < y.keepD ? keepWant : Math.min(keepWant, y.keepD + dt * 0.5);
+    keepOff(flight.pos, y.keepD);
     for (const o of young) if (o !== y) keepOff(o.pos, (o.scale + y.scale) * 0.95);
     resolveCollisions(y.pos, r);
     y.pos[1] = Math.max(y.pos[1], groundHeightAt(y.pos[0], y.pos[2], y.pos[1]) + r + 0.15);
@@ -3051,7 +3072,7 @@ function belowDistance(p) {
   return p[1] - surfaceBelow(p);
 }
 function startDying() {
-  life.stage = 'dying'; life.t = 0; life.fast = false;
+  life.stage = 'dying'; life.t = 0; life.fast = false; life.bloomed = false;
   split = null; keys.clear();
   if (mode !== 'hover') setMode('hover');
   // 最大（最早孵出來）的孩子是繼承者：飛回來繞著牠
@@ -3061,19 +3082,40 @@ function startDying() {
   breedMsg = { text: '老了……慢慢停了下來', until: breedClock + 4 };
 }
 // 死去的地方長出一大片真菌，孢子一下子散開
+// 死去的地方長出真菌：先從身體邊緣長出第一圈，再一圈一圈往外擴散（使用者：要從身體周邊開始長）
+//   每一圈：離身體中心多遠、幾片、什麼時候開始長（秒）、長多大
+const BLOOM_RINGS = [
+  { r: 0.9, n: 5, at: [0.2, 1.2], size: [1.0, 1.4] },
+  { r: 1.7, n: 6, at: [2.5, 4.0], size: [0.9, 1.3] },
+  { r: 2.6, n: 7, at: [5.0, 7.5], size: [0.7, 1.1] },
+  { r: 3.5, n: 7, at: [8.5, 12], size: [0.5, 0.9] },
+];
+const bloom = { queue: [], clock: 0 };
 function bloomAt(p) {
-  for (let k = 0; k < LF.bloom; k++) {
-    const a = Math.random() * Math.PI * 2, r = k === 0 ? 0 : 0.6 + Math.random() * 2.2;
-    const q = [p[0] + Math.sin(a) * r, p[1] + 0.5, p[2] + Math.cos(a) * r];
-    q[1] = q[1] - belowDistance(q);
-    const before = fungi.length;
-    seedFungus(q, [0, 1, 0]);
-    const f = fungi.length > before ? fungi[fungi.length - 1] : null;
-    if (f) { f.target = lerp(0.9, FG.maxSize, Math.random()) * (k === 0 ? 1.2 : 1); f.size = 0; f.bright = Math.max(f.bright, 1.6); }   // 從很小開始，慢慢長出來（使用者）
+  bloom.clock = 0; bloom.queue = [];
+  const a0 = Math.random() * Math.PI * 2;
+  for (const ring of BLOOM_RINGS) {
+    for (let k = 0; k < ring.n; k++) {
+      const a = a0 + (k + Math.random() * 0.6) / ring.n * Math.PI * 2, r = ring.r * (0.85 + 0.3 * Math.random());
+      bloom.queue.push({ at: lerp(ring.at[0], ring.at[1], Math.random()), q: [p[0] + Math.sin(a) * r, p[1] + 0.5, p[2] + Math.cos(a) * r], size: lerp(ring.size[0], ring.size[1], Math.random()) });
+    }
   }
+  bloom.queue.sort((x, y) => x.at - y.at);
   for (let k = 0; k < 25 && spores.length < SP.max; k++) {          // 最後幾顆孢子，輕輕飄起來
     const r = randInSphere();
     spores.push({ p: [p[0], p[1] + 0.3, p[2]], v: [r[0] * 0.25, 0.15 + Math.abs(r[1]) * 0.2, r[2] * 0.25], age: 0, life: lerp(SP.life[0], SP.life[1], Math.random()), seed: Math.random() });
+  }
+}
+function updateBloom(dt) {
+  if (!bloom.queue.length) return;
+  bloom.clock += dt;
+  while (bloom.queue.length && bloom.clock >= bloom.queue[0].at) {
+    const b = bloom.queue.shift(), q = b.q.slice();
+    q[1] = q[1] - belowDistance(q);                       // 貼在正下方的地面（或地板）上
+    const before = fungi.length;
+    seedFungus(q, [0, 1, 0]);
+    const f = fungi.length > before ? fungi[fungi.length - 1] : null;
+    if (f) { f.target = b.size; f.size = 0; f.bright = Math.max(f.bright, 1.6); }   // 從很小開始，慢慢長出來
   }
 }
 // 遺體：孩子接手後，身體還躺在原地（真菌在旁邊慢慢長大），過一陣子才慢慢沉進土裡
@@ -3118,6 +3160,7 @@ function handOver() {
   breedMsg = { text: heir ? `第 ${life.gen} 代：幼體接下了成體的光，長成新的成體` : `第 ${life.gen} 代：真菌裡長出了新的幼體`, until: breedClock + 5 };
 }
 function updateLife(dt) {
+  updateBloom(dt);
   if (life.stage === 'alive') {
     const daysPerSecond = life.fast ? LF.lifespanDays / LF.fastSeconds : dayClock.speed / DN.dayLength;
     life.age += daysPerSecond * dt;
@@ -3127,10 +3170,16 @@ function updateLife(dt) {
     return;
   }
   life.t += dt;
-  if (life.stage === 'dying' && life.t >= LF.dyingTime) {
-    life.stage = 'passing'; life.t = 0;
+  // FIXED(D47): 臨終時、身體一落地就開始長真菌，從身體邊緣一圈一圈往外長（使用者：臨終的時候真菌要從身體周邊開始長）
+  const startBloom = () => {
+    life.bloomed = true;
     life.bloom = [flight.pos[0], flight.pos[1] - belowDistance(flight.pos), flight.pos[2]];
     bloomAt(life.bloom);
+  };
+  if (life.stage === 'dying' && !life.bloomed && life.t > LF.fallAt + 0.5 && (belowDistance(flight.pos) < 0.45 || life.t > LF.fallAt + 3)) startBloom();
+  if (life.stage === 'dying' && life.t >= LF.dyingTime) {
+    life.stage = 'passing'; life.t = 0;
+    if (!life.bloomed) startBloom();
     breedMsg = { text: '光熄了……地上慢慢長出真菌', until: breedClock + 4 };
   } else if (life.stage === 'passing' && life.t >= LF.passTime) {
     if (!life.noHandover) handOver();                      // 導覽的結尾：停在倒下的畫面，不換下一代
@@ -3444,11 +3493,10 @@ const TOUR = [
         // 從鏡頭那一側、離成體 5 公尺的地方飛過來，停在成體旁邊（鏡頭看得到兩隻）
         h.pos = [flight.pos[0] + Math.sin(a) * 5, flight.pos[1] + 1.5, flight.pos[2] + Math.cos(a) * 5];
         resolveCollisions(h.pos, 0.6);
-        h.state = 'come'; h.sharing = false; h.goal = null;
+        h.state = 'come'; h.sharing = false; h.goal = null; h.sv = null; h.speed = 0.8;
         // 停在成體的側邊（從鏡頭看是並排的，不會擋在成體前面）
         const b = cam.yaw + Math.PI / 2, ground = surfaceBelow(flight.pos);
-        h.tourHold = [flight.pos[0] + Math.sin(b) * 2.3, ground + 1.2, flight.pos[2] + Math.cos(b) * 2.3];
-        resolveCollisions(h.tourHold, 0.5);
+        h.tourHold = { c: [flight.pos[0], ground + 1.2, flight.pos[2]], r: 2.3, a0: b, t: 0, wait: 3, lapTime: 16 };   // 飛過來 3 秒 → 繞一圈 16 秒 → 停在側邊
       }
       if (life.stage === 'alive') {
         // 一邊變老，一邊慢慢飛進附近的廢墟裡（使用者：最後死在廢墟裡）
@@ -3573,8 +3621,13 @@ function updateTour(dt) {
     if (next && next.fadeIn) a = Math.max(a, Math.max(0, 1 - (S.dur - tour.u) / FADE_OUT));
     tourFade.style.opacity = a.toFixed(3);
   }
-  // FIXED(D41): 只有「起風」那一段會起風；其他段都不要有風聲（使用者：呼喚幼體時有風聲會聽不到）
-  if (S.name !== '起風') { amb.gustAt = amb.clock + 30; amb.gustLen = 1; }
+  // FIXED(D41): 呼喚幼體的那一段不要有風聲（使用者：有風聲會聽不到）；其他段有一點風聲沒關係
+  // 其他段的風是平常那樣偶爾吹一陣；呼喚那一段開始前 15 秒起就不排新的風，正在吹的讓它自然吹完
+  const nextIsCall = TOUR[tour.i + 1] && TOUR[tour.i + 1].name === '呼喚與分光' && S.dur - tour.u < 15;
+  if (S.name === '呼喚與分光' || nextIsCall) {
+    if (amb.clock < amb.gustAt) amb.gustAt = Math.max(amb.gustAt, amb.clock + 30);
+    else if (S.name === '呼喚與分光' && amb.clock < amb.gustAt + amb.gustLen) amb.gustPower = Math.max(0, amb.gustPower - dt * 0.6);   // 萬一還在吹：很快地小下去
+  }
   tour.u += dt;
   tourSay(S.step(tour.u, dt));
   if (tour.cam && !tour.cam.snap && !tour.cam.fixed) {     // 看成體的時候：避開擋住視線的樹冠和牆（每半秒重新找一次）
