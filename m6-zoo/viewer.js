@@ -1369,7 +1369,7 @@ const offspringEl = document.getElementById('offspring');
 const lifeEl = document.getElementById('lifeText');
 const radEl = document.getElementById('radText');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-34';
+const VIEWER_VERSION = '20261224-37';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
@@ -1806,7 +1806,13 @@ function updateYoung(dt) {
       y.timer = (y.timer || 0) + dt;
       // 被呼喚了：回應完飛回成體身邊（come），到了就繞著成體飛一下（circle），再自己散開
       if (y.comeAt && breedClock >= y.comeAt) { y.comeAt = 0; y.state = 'come'; y.timer = 0; y.orbitA = Math.atan2(y.pos[0] - flight.pos[0], y.pos[2] - flight.pos[2]); }
-      if (y.sharing) {                                   // 分光中：幼體躲到成體的翅膀下面、稍微偏後，像依偎在成體旁邊被保護著
+      if (y.tourHold) {                                  // 導覽的結尾：飛到臨終的成體旁邊停著陪牠（位置由導覽決定）
+        const T = y.tourHold;
+        for (let k = 0; k < 3; k++) y.pos[k] += (T[k] - y.pos[k]) * Math.min(1, dt * 0.9);
+        const faceTo = Math.atan2(flight.pos[0] - y.pos[0], flight.pos[2] - y.pos[2]);
+        y.heading += Math.atan2(Math.sin(faceTo - y.heading), Math.cos(faceTo - y.heading)) * Math.min(1, dt * 1.5);
+        y.speed = 0; y.vy = 0; input = { fwd: 0, turn: 0, climb: 0 };
+      } else if (y.sharing) {                                   // 分光中：幼體躲到成體的翅膀下面、稍微偏後，像依偎在成體旁邊被保護著
         // （使用者：再靠近一點，在翅膀下面、後面一點；成體把尾巴柔軟地捲過去碰幼體的尾巴。位置用程式算過：
         //  側邊 0.7、往後 0.7、往下 0.3 公尺，頭朝同一個方向（稍微往外 10 度）→ 成體的尾巴捲約 100 度、伸長約 1.3 倍就碰得到，
         //  兩隻的身體中心只差約 1 公尺，像依偎在翅膀根部下面）
@@ -3177,6 +3183,15 @@ const tourCaption = (() => {
   document.body.appendChild(el);
   return el;
 })();
+// 換場景的淡出淡入：一層全黑的幕，蓋在畫面上、控制面板和字幕下面
+const tourFade = (() => {
+  const el = document.createElement('div');
+  el.style.cssText = 'position:fixed;inset:0;background:#000;opacity:0;pointer-events:none';
+  canvas.parentNode.insertBefore(el, canvas.nextSibling);
+  return el;
+})();
+tourCaption.style.zIndex = '20';
+const FADE_OUT = 0.8, FADE_HOLD = 0.35, FADE_IN = 0.9;   // 淡出、黑畫面停一下、淡入（秒）
 function tourSay(text) {
   if (tourCaption.textContent !== text) tourCaption.textContent = text;
   tourCaption.style.display = text ? 'block' : 'none';
@@ -3231,7 +3246,7 @@ function tourAngle(a, b, k) { return a + Math.atan2(Math.sin(b - a), Math.cos(b 
 
 // 每一段：名稱、長度（秒）、開始時做什麼、每一幀做什麼（回傳字幕）。字幕用「成體」「幼體」（使用者）
 const TOUR = [
-  { name: '牠的樣子', dur: 20, enter() { tourPlace(tour.spots.p0, tour.spots.face); tourHover(); },
+  { name: '牠的樣子', dur: 20, fadeIn: true, enter() { tourPlace(tour.spots.p0, tour.spots.face); tourHover(); },
     step(u, dt) {
       tourTime(21.5, 21.6, u, 20); tourHover();
       // 在四周空曠的地方，鏡頭保持距離慢慢繞一圈（使用者：不要突然靠太近）
@@ -3270,10 +3285,11 @@ const TOUR = [
       return u < 8 ? '成體叫一聲呼喚幼體，\n幼體回應之後飛回成體身邊'
         : '幼體依偎在成體的翅膀下，\n尾巴碰尾巴：成體把光分給幼體';
     } },
-  { name: '地底冷卻池：輻射與繁殖', dur: 30, enter() {
+  { name: '地底冷卻池：輻射與繁殖', dur: 30, fadeIn: true, enter() {
       lightEnergy = 0.4; poolReturn = null; jumpToPool(); poolReturn = null; tour.bred = false; tour.egg = null;
       // 一下去先拉遠：看到整個地底廠房、池水、燃料架、吊車
-      cam.yaw = flight.heading + Math.PI + 0.9; cam.pitch = 0.32; cam.distance = cam.actual = 20; cam.target = flight.pos.slice();
+      tour.poolYaw0 = flight.heading + Math.PI + 0.9;
+      cam.yaw = tour.poolYaw0; cam.pitch = 0.3; cam.distance = cam.actual = 16; cam.target = flight.pos.slice();
       tour.drips = [2.5, 7, 13.5, 19, 25];
     },
     step(u, dt) {
@@ -3285,7 +3301,9 @@ const TOUR = [
       }
       if (tour.bred && !tour.egg && !split && eggs.length) { tour.egg = eggs[eggs.length - 1]; tour.egg.hatchAt = tour.egg.age + 6; }   // 導覽時孵快一點
       // 先拉遠看整個場景，快分裂的時候慢慢拉近（使用者）
-      tour.cam = u < 9 ? { yaw: flight.heading + Math.PI + 0.9 + u * 0.02, pitch: 0.32, dist: 20 } : { yaw: flight.heading + Math.PI + 0.7, pitch: 0.18, dist: 5.5 };
+      // 先拉遠，繞著成體轉一圈看整個地底廠房（使用者），轉完再拉近看分裂
+      tour.cam = u < 10 ? { yaw: tour.poolYaw0 + smooth(u / 10) * Math.PI * 2, pitch: 0.3, dist: 16, fixed: true, quick: true }
+        : { yaw: tour.poolYaw0 + Math.PI * 2 - 0.2, pitch: 0.18, dist: 5.5, fixed: true };
       // 地底的水滴聲（平常 15～35 秒才滴一次，導覽時安排幾聲，才聽得到）
       while (tour.drips.length && u >= tour.drips[0]) {
         tour.drips.shift();
@@ -3295,7 +3313,7 @@ const TOUR = [
       return u < 11 ? '從洞口下到地底的冷卻池。這裡輻射很強：\n牠的光來自共生的真菌，真菌的能量來自輻射，所以光慢慢變亮'
         : u < 22 ? '在冷卻池邊分裂出一顆卵，黏在池壁上' : '卵孵化了，新的幼體飛出來';
     } },
-  { name: '起風', dur: 13, enter() { tourPlace(tour.spots.wind, tour.spots.windHeading); tour.gust = false; },
+  { name: '起風', dur: 13, fadeIn: true, enter() { tourPlace(tour.spots.wind, tour.spots.windHeading); tour.gust = false; },
     step(u, dt) {
       tourTime(1.0, 1.1, u, 13);
       if (!tour.gust && u > 1.5) { tour.gust = true; amb.gustAt = amb.clock; amb.gustLen = 9; amb.gustPower = 1; }
@@ -3377,15 +3395,31 @@ const TOUR = [
       tour.cam = { yaw: tour.spots.treeYaw + 0.1, pitch: 0.06, dist: 6 };
       return u < 6 ? '傍晚，回到牠身邊' : '天黑了，牠醒來，繼續夜晚的生活';
     } },
-  { name: '一生的結尾', dur: 34, enter() { life.noHandover = true; life.fast = false; tour.ageFrom = Math.max(life.age, LF.lifespanDays * 0.5); },
+  { name: '一生的結尾', dur: 34, enter() { life.noHandover = true; life.fast = false; tour.heirPlaced = false; tour.ageFrom = Math.max(life.age, LF.lifespanDays * 0.5); },
     step(u, dt) {
       tourTime(19.0, 19.5, u, 34);
+      if (life.stage !== 'alive' && !tour.heirPlaced) {
+        tour.heirPlaced = true;
+        if (!young.length) spawnStartYoung();
+        tour.cam = { yaw: tour.spots.restYaw, pitch: 0.45, dist: 6 }; cam.yaw = clearYaw(flight.pos, tour.spots.restYaw, 0.45, 6);   // 先決定鏡頭的方向，幼體才知道要停在哪一邊
+        if (!life.heir || !young.includes(life.heir)) life.heir = young.reduce((a, b) => (b.age > a.age ? b : a));
+        const h = life.heir, a = tour.spots.restYaw + 0.5;
+        // 從鏡頭那一側、離成體 5 公尺的地方飛過來，停在成體旁邊（鏡頭看得到兩隻）
+        h.pos = [flight.pos[0] + Math.sin(a) * 5, flight.pos[1] + 1.5, flight.pos[2] + Math.cos(a) * 5];
+        resolveCollisions(h.pos, 0.6);
+        h.state = 'come'; h.sharing = false; h.goal = null;
+        // 停在成體的側邊（從鏡頭看是並排的，不會擋在成體前面）
+        const b = cam.yaw + Math.PI / 2, ground = surfaceBelow(flight.pos);
+        h.tourHold = [flight.pos[0] + Math.sin(b) * 2.3, ground + 1.2, flight.pos[2] + Math.cos(b) * 2.3];
+        resolveCollisions(h.tourHold, 0.5);
+      }
       if (life.stage === 'alive') {
         // 一邊變老，一邊慢慢飛進附近的廢墟裡（使用者：最後死在廢墟裡）
         life.age = Math.min(LF.lifespanDays, tourEase(tour.ageFrom, LF.lifespanDays, Math.min(1, u / 17)));
         if (tourFly(tour.spots.rest) < 1.2) tourHover();
       }
-      tour.cam = life.stage === 'alive' ? { yaw: flight.heading + Math.PI + 0.6, pitch: 0.18, dist: 6.5 } : { yaw: tour.spots.restYaw, pitch: 0.55, dist: 5.5, fixed: true };   // 倒下之後：從比較高的地方往下看（廢墟的牆比較不會擋住）
+      // 倒下之後：從比較高的地方往下看，自動找沒被廢墟的牆擋住的方向
+      tour.cam = life.stage === 'alive' ? { yaw: flight.heading + Math.PI + 0.6, pitch: 0.18, dist: 6.5 } : { yaw: tour.spots.restYaw, pitch: 0.45, dist: 6 };
       return life.stage === 'alive' ? (u < 8 ? '慢慢變老：光越來越暗，飛得越來越慢' : '老了以後，慢慢飛進廢墟裡')
         : life.stage === 'dying' ? '臨終：光閃了幾下，掉到地上，\n翅膀垂下，光熄滅了'
         : '地上慢慢長出真菌。\n真菌養育了牠，牠最後也回到了真菌';
@@ -3465,6 +3499,8 @@ function startTour() {
   TOUR[0].enter();
 }
 function stopTour() {
+  tourFade.style.opacity = '0';
+  for (const y of young) y.tourHold = null;
   tour.active = false; tour.done = false; tour.input = null; tour.cam = null; tour.camTarget = null; tour.eye = null;
   life.noHandover = false;
   dayClock.frozen = false; dayClock.speed = 1;
@@ -3475,11 +3511,20 @@ function stopTour() {
 function toggleTour() {
   if (tour.active) { stopTour(); breedMsg = { text: '導覽停止了', until: breedClock + 2 }; return; }
   if (tour.done) { remains.length = 0; }
+  for (const y of young) y.tourHold = null;
   startTour();
 }
 function updateTour(dt) {
-  if (!tour.active) return;
+  if (!tour.active) { if (tourFade.style.opacity !== '0') tourFade.style.opacity = '0'; return; }
   const S = TOUR[tour.i];
+  // 換場景（瞬間移到別的地方）的前後：這一段最後淡出成黑畫面，下一段開始時黑一下再淡入（使用者）
+  {
+    const next = TOUR[tour.i + 1];
+    let a = 0;
+    if (S.fadeIn) a = tour.u < FADE_HOLD ? 1 : Math.max(0, 1 - (tour.u - FADE_HOLD) / FADE_IN);
+    if (next && next.fadeIn) a = Math.max(a, Math.max(0, 1 - (S.dur - tour.u) / FADE_OUT));
+    tourFade.style.opacity = a.toFixed(3);
+  }
   // FIXED(D41): 只有「起風」那一段會起風；其他段都不要有風聲（使用者：呼喚幼體時有風聲會聽不到）
   if (S.name !== '起風') { amb.gustAt = amb.clock + 30; amb.gustLen = 1; }
   tour.u += dt;
@@ -3490,7 +3535,7 @@ function updateTour(dt) {
     tour.cam.yaw = tour.yawWant + (tour.cam.yaw - tour.yawBase);
   }
   if (tour.cam) {                                         // 鏡頭慢慢轉到這一段要的角度
-    const k = tour.cam.snap ? ease(3, dt) : ease(1.2, dt);
+    const k = tour.cam.snap ? ease(3, dt) : tour.cam.quick ? ease(8, dt) : ease(1.2, dt);
     cam.yaw = tourAngle(cam.yaw, tour.cam.yaw, k);
     cam.pitch += (tour.cam.pitch - cam.pitch) * k;
     cam.distance += (tour.cam.dist - cam.distance) * k;
@@ -3631,6 +3676,7 @@ function wingIsClear(root, side, angle) {
 }
 
 const WF0 = CONFIG.wingFold;
+let deadDrop = 0;                  // 死去時，畫面上的身體比飛行的位置低多少（鏡頭要跟著身體往下）
 function animate(t, dt) {
   // 在空中移動時一定是飛行姿態；停下來後回到選擇的模式
   const SL = CONFIG.sleep;
@@ -3694,7 +3740,9 @@ function animate(t, dt) {
   const bank = lerp(-FL.bankDeg * (flight.turn / FL.turnRate) * (1 - sk), 22, dead);                       // 死去：微微側躺
   const swing = (3 * Math.sin(t * 0.5) * (1 - sk) + 2.5 * Math.sin(t * 0.33) * sk) * (1 - dead);   // 睡著時飄在空中輕輕晃
   // 死去：身體真的躺到地上（飛行時至少離地 groundClearance，這裡只在畫面上把身體往下放）
-  const anchor = [flight.pos[0], flight.pos[1] + bob - dead * Math.max(0, belowDistance(flight.pos) - 0.42), flight.pos[2]];
+  // 只在快到地面的那一段才把身體放下來（從高處掉下來時，身體跟著實際的位置往下掉，不會瞬間移到地上）
+  deadDrop = dead * Math.min(Math.max(0, belowDistance(flight.pos) - 0.42), CONFIG.flight.groundClearance - 0.42 + 0.3);
+  const anchor = [flight.pos[0], flight.pos[1] + bob - deadDrop, flight.pos[2]];
   const anchorYaw = flight.heading + deg(4) * Math.sin(t * 0.37) * (1 - sk);
   const root = Mat.chain(
     Mat.translate(...anchor),
@@ -4040,7 +4088,8 @@ function rayClearance(o, dir, want, forCamera = false) {
 function updateCamera(t, dt) {
   const k = ease(4, dt);
   if (tour.eye) { cam.target = tour.look.slice(); return tour.eye.slice(); }   // 導覽的場景巡禮：鏡頭沿著一條平順的路線飛
-  const follow = tour.camTarget || flight.pos;            // 導覽時鏡頭可以離開牠，去看別的地方
+  // FIXED(D43): 死去時鏡頭跟著畫面上的身體往下（飛行的位置會停在離地 1.2 公尺，身體畫在更低的地方）
+  const follow = tour.camTarget || (life.stage !== 'alive' ? [flight.pos[0], flight.pos[1] - deadDrop, flight.pos[2]] : flight.pos);
   for (let a = 0; a < 3; a++) cam.target[a] += (follow[a] - cam.target[a]) * k;
   const dir = [Math.sin(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), Math.cos(cam.yaw) * Math.cos(cam.pitch)];
   const allowed = rayClearance(cam.target, dir, cam.distance, true);
