@@ -1383,7 +1383,7 @@ const offspringEl = document.getElementById('offspring');
 const lifeEl = document.getElementById('lifeText');
 const radEl = document.getElementById('radText');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-38';
+const VIEWER_VERSION = '20261224-39';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
@@ -1793,7 +1793,7 @@ function youngPickGoal(y) {
     if (s) return [s.at[0] + (Math.random() - 0.5) * 1.5, s.at[1] - 0.3 - Math.random() * 0.6, s.at[2] + (Math.random() - 0.5) * 1.5];
   }
   if (Math.random() < 0.3 && LANDMARKS.length) {
-    const options = LANDMARKS.map((m) => ({ m, w: Math.exp(-Math.hypot(m.at[0] - y.pos[0], m.at[2] - y.pos[2]) / 30) }));
+    const options = LANDMARKS.filter((m) => m.kind !== 0).map((m) => ({ m, w: Math.exp(-Math.hypot(m.at[0] - y.pos[0], m.at[2] - y.pos[2]) / 30) }));
     let r = Math.random() * options.reduce((a, o) => a + o.w, 0);
     for (const o of options) if ((r -= o.w) <= 0) return o.m.at.slice();
   }
@@ -1806,6 +1806,7 @@ function youngPickGoal(y) {
     const floor = groundHeightAt(g[0], g[2], g[1]) + 1.2;
     g[1] = Math.max(g[1], floor);
     g[1] = Math.min(g[1], under ? POOL.ceiling_y - 1.2 : FL.ceilingY - 2);
+    if (TREE_CROWN_LIST.some((c) => Math.hypot(c[0] - g[0], c[1] - g[1], c[2] - g[2]) < 3.5)) continue;   // 不要飛進樹冠裡（葉子沒有碰撞形狀）
     const q = g.slice();
     resolveCollisions(q, 0.6);
     if (Math.hypot(q[0] - g[0], q[1] - g[1], q[2] - g[2]) < 0.05) return g;
@@ -2768,6 +2769,8 @@ function brainHandOver() {
 const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const clamp1 = (x) => Math.max(-1, Math.min(1, x));
 
+// 樹冠的位置（大約是樹幹七成高的地方），飛行時要避開
+const TREE_CROWN_LIST = ENV && ENV.landmarks ? ENV.landmarks.filter((m) => m[6] === 0).map((m) => [m[3], m[4], m[5]]) : [];
 // 朝目標飛：路上有東西擋住就先往上爬，越過去再前進；快到了就減速、對準高度
 function steerTo(goal, p = flight.pos, heading = flight.heading) {
   const d = sub(goal, p);
@@ -2783,6 +2786,21 @@ function steerTo(goal, p = flight.pos, heading = flight.heading) {
       const ahead = hd > 0.5 && rayClearance(p, [d[0] / hd, 0, d[2] / hd], look) < look - 0.3;
       if (ahead) { climb = 1; fwd *= 0.25; }              // 正前方有東西：先爬高
       else climb = Math.max(climb, 0);                     // 前面空了，但直直飛過去會撞到：保持高度往前
+    }
+  }
+  // FIXED(D45): 樹冠（葉子沒有碰撞形狀）也要避開：前方 12 公尺內、路線旁邊 4 公尺內有樹冠，而且高度差不多，就先爬高從上面飛過去
+  // （目的地本來就在那棵樹下面的話，例如躲雨、睡覺，就不用繞開）
+  if (hd > 1.5) {
+    const ux = d[0] / hd, uz = d[2] / hd;
+    for (const c of TREE_CROWN_LIST) {
+      const rx = c[0] - p[0], rz = c[2] - p[2];
+      const along = rx * ux + rz * uz;
+      if (along < -1 || along > Math.min(12, hd + 4)) continue;
+      if (Math.abs(rx * uz - rz * ux) > 4) continue;                 // 離路線太遠
+      if (p[1] > c[1] + 3.8 || p[1] < c[1] - 4.5) continue;          // 已經在樹冠上面，或在樹冠下面很低的地方
+      if (Math.hypot(goal[0] - c[0], goal[2] - c[2]) < 4.5 && goal[1] < c[1] + 1) continue; // 目的地就在這棵樹的樹冠下面（躲雨、睡覺）
+      climb = 1; fwd *= along < 4 ? 0.2 : 0.55;
+      break;
     }
   }
   // 牠的翅膀在牆邊會收起來，太靠近目標的時候放慢
@@ -3273,7 +3291,7 @@ const TOUR = [
       return u < 10 ? '這是我的生物：半透明的水滴形身體，\n裡面是發光的核心，和像血管一樣的菌絲'
         : '翅膀上有光點和小菌絲，後面有長長的尾巴；\n核心的光會一亮一暗地脈動';
     } },
-  { name: '飛行與漂浮', dur: 26, enter() { tour.wp = 0; tour.speedMul = 2.2; },
+  { name: '飛行與漂浮', dur: 26, enter() { tour.wp = 0; tour.speedMul = 1.8; },
     step(u, dt) {
       tourTime(21.6, 21.8, u, 26);
       // 依序飛過附近幾個晚上的場景（使用者：飛行的畫面多換幾個場景，帶到晚上的建築、廢墟）
@@ -3480,7 +3498,9 @@ function tourSpots() {
   // 飛行路線：從空地出發，依序飛過附近的廢墟、汽車、警告牌（每次挑最近、還沒去過的），最後回到空地旁邊
   const flyRoute = [];
   {
-    let cur = O, pool = LANDMARKS.filter((m) => (m.kind === 3 || m.kind === 1 || m.kind === 2) && Math.hypot(m.at[0] - O[0], m.at[2] - O[2]) < 80 && !(POOL && inChamber(m.at)));
+    // 不去離樹冠太近的地點（葉子沒有碰撞形狀，飛過去會穿過樹冠）
+    let cur = O, pool = LANDMARKS.filter((m) => (m.kind === 3 || m.kind === 1 || m.kind === 2) && Math.hypot(m.at[0] - O[0], m.at[2] - O[2]) < 80 && !(POOL && inChamber(m.at))
+      && TREE_CROWN_LIST.every((c) => Math.hypot(c[0] - m.at[0], c[2] - m.at[2]) > 6));
     for (let k = 0; k < 5 && pool.length; k++) {
       pool.sort((a, b) => Math.hypot(a.at[0] - cur[0], a.at[2] - cur[2]) - Math.hypot(b.at[0] - cur[0], b.at[2] - cur[2]));
       const m = pool.find((q) => Math.hypot(q.at[0] - cur[0], q.at[2] - cur[2]) > 12) || pool[0];
