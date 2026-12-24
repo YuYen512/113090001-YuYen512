@@ -166,10 +166,16 @@ pub(super) fn build_tree(cfg: &EnvironmentConfig, rng: &mut Rng, solid: &mut Sol
 ///   dry：葉子的顏色（0 墨綠 → 1 枯黃，見 dry_foliage）
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build_tree_kind(cfg: &EnvironmentConfig, rng: &mut Rng, solid: &mut Solid, plants: &mut Mesh, x: f32, z: f32, height: f32, leaf: f32, dry: f32) {
+    let g = ground_height(cfg, x, z);
+    build_tree_on(cfg, rng, solid, plants, x, g, z, height, leaf, dry);
+}
+
+/// 和 build_tree_kind 一樣，但樹長在高度 g 的地方（屋頂、陽台、樓板上）
+#[allow(clippy::too_many_arguments)]
+pub(super) fn build_tree_on(cfg: &EnvironmentConfig, rng: &mut Rng, solid: &mut Solid, plants: &mut Mesh, x: f32, g: f32, z: f32, height: f32, leaf: f32, dry: f32) {
     // 每棵樹用自己的亂數（只從世界的亂數拿一次種子），以後調整樹的細節，其他東西（圍欄、瓦礫）才不會跟著變
     let mut own = Rng(((rng.next_f32() * 16_777_216.0) as u64).wrapping_mul(2_654_435_761) | 1);
     let rng = &mut own;
-    let g = ground_height(cfg, x, z);
     let dead = leaf <= 0.01;
     // 樹種：普里皮亞季現在長滿了樺樹和松樹（參考資料見 debug-log D29），另外一些是一般的闊葉樹
     let roll = rng.next_f32();

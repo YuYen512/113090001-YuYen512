@@ -139,3 +139,82 @@ pub fn fmt_vec3(v: Vec3) -> String {
 pub fn fmt_rgb(c: [f32; 3]) -> String {
     format!("[{},{},{}]", fmt_f(c[0]), fmt_f(c[1]), fmt_f(c[2]))
 }
+
+// ---------------------------------------------------------------------
+//  壓縮格式（環境的大網格用）：數字先換成小的整數，再用 base64 存成文字。
+//  資料檔原本會超過 30 MB，網頁要載很久；這樣大約只剩三分之一。
+//    位置：每 1 公分一格（int16，可以到 ±327 公尺）
+//    法線：-127 ~ 127（int8）
+//    uv、weight：每 0.001 一格（int16）
+//    顏色：0 ~ 255（uint8）
+//    索引：和前一個索引的差（大部分都很小），用 zigzag + varint 存，一個通常只要 1 個位元組
+// ---------------------------------------------------------------------
+
+fn base64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for c in bytes.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    out
+}
+
+impl Mesh {
+    pub fn to_packed_json(&self) -> String {
+        let i16s = |v: &mut Vec<u8>, x: f32, scale: f32| v.extend_from_slice(&((x * scale).round().clamp(-32768.0, 32767.0) as i16).to_le_bytes());
+        let (mut pos, mut nrm, mut uv, mut w, mut col, mut idx) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for p in &self.positions {
+            for x in [p.x, p.y, p.z] {
+                i16s(&mut pos, x, 100.0);
+            }
+        }
+        for n in &self.normals {
+            for x in [n.x, n.y, n.z] {
+                nrm.push((x * 127.0).round().clamp(-127.0, 127.0) as i8 as u8);
+            }
+        }
+        for u in &self.uvs {
+            for x in *u {
+                i16s(&mut uv, x, 1000.0);
+            }
+        }
+        for &x in &self.weights {
+            i16s(&mut w, x, 1000.0);
+        }
+        for c in &self.colors {
+            for x in *c {
+                col.push((x * 255.0).round().clamp(0.0, 255.0) as u8);
+            }
+        }
+        let mut prev: i64 = 0;
+        for &i in &self.indices {
+            let d = i as i64 - prev;
+            prev = i as i64;
+            let mut z = ((d << 1) ^ (d >> 63)) as u64;
+            loop {
+                let b = (z & 0x7f) as u8;
+                z >>= 7;
+                if z == 0 {
+                    idx.push(b);
+                    break;
+                }
+                idx.push(b | 0x80);
+            }
+        }
+        format!(
+            "{{\"packed\":1,\"vertices\":{},\"count\":{},\"positions\":\"{}\",\"normals\":\"{}\",\"uvs\":\"{}\",\"weights\":\"{}\",\"colors\":\"{}\",\"indices\":\"{}\"}}",
+            self.positions.len(),
+            self.indices.len(),
+            base64(&pos),
+            base64(&nrm),
+            base64(&uv),
+            base64(&w),
+            base64(&col),
+            base64(&idx)
+        )
+    }
+}

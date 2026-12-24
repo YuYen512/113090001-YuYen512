@@ -974,6 +974,16 @@ void main() {
   } else if (kind < 2.5) {                // 鏽鐵
     base = mix(base, vec3(0.34, 0.16, 0.07), smoothstep(0.45, 0.75, noise3(v_wpos * 0.9)) * 0.7);
     base *= 0.75 + 0.4 * noise3(v_wpos * 4.0);
+  } else if (kind > 4.5) {                // 室內刷了油漆的牆：一塊塊剝落，露出底下的灰色水泥；上面有往下流的水漬
+    float peel = noise3(v_wpos * 1.3) * 0.65 + noise3(v_wpos * 4.7) * 0.35;
+    float bare = smoothstep(0.52, 0.56, peel);
+    float edge = smoothstep(0.47, 0.52, peel) * (1.0 - bare);          // 剝落邊緣翹起來，比較暗
+    vec3 concrete = vec3(0.36, 0.35, 0.33) * (0.8 + 0.4 * noise3(v_wpos * 6.0));
+    float stripe = 0.94 + 0.06 * step(0.5, fract((v_wpos.x + v_wpos.z) * 2.5));   // 淡淡的壁紙條紋
+    base = mix(base * stripe * (0.85 + 0.25 * noise3(v_wpos * 2.2)), concrete, bare);
+    base *= 1.0 - edge * 0.35;
+    float stain = smoothstep(0.6, 0.95, noise3(vec3(v_wpos.x * 2.0, v_wpos.y * 0.25, v_wpos.z * 2.0)));
+    base = mix(base, base * vec3(0.55, 0.5, 0.4), stain * 0.6);
   } else if (kind > 3.5) {                // 冷卻塔：垂直的雨水痕
     base *= 0.7 + 0.45 * noise3(vec3(v_wpos.x * 0.6, v_wpos.y * 0.03, v_wpos.z * 0.6));
   }
@@ -1087,13 +1097,41 @@ const progWater = compile(WATER_VS, WATER_FS);
 const progEgg = compile(EGG_VS, EGG_FS);
 const progSpore = compile(SPORE_VS, SPORE_FS);
 
+// 環境的大網格是壓縮過的（見 src/mesh.rs 的 to_packed_json）：base64 → 小整數 → 換回浮點數
+function unpackMesh(m) {
+  const bytes = (s) => { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
+  const ints = (s, Type, scale) => {
+    const u = bytes(s);
+    const a = new Type(u.buffer, 0, Math.floor(u.length / Type.BYTES_PER_ELEMENT));
+    const f = new Float32Array(a.length);
+    for (let i = 0; i < a.length; i++) f[i] = a[i] * scale;
+    return f;
+  };
+  const idx = new Uint32Array(m.count);
+  const ib = bytes(m.indices);
+  let prev = 0, k = 0;
+  for (let i = 0; i < ib.length && k < m.count;) {
+    let z = 0, shift = 0, b;
+    do { b = ib[i++]; z += (b & 0x7f) * Math.pow(2, shift); shift += 7; } while (b & 0x80);
+    const d = z % 2 ? -(z + 1) / 2 : z / 2;
+    prev += d;
+    idx[k++] = prev;
+  }
+  return {
+    positions: ints(m.positions, Int16Array, 0.01), normals: ints(m.normals, Int8Array, 1 / 127),
+    uvs: ints(m.uvs, Int16Array, 0.001), weights: ints(m.weights, Int16Array, 0.001),
+    colors: ints(m.colors, Uint8Array, 1 / 255), indices: idx,
+  };
+}
+
 function uploadMesh(mesh) {
+  if (mesh.packed) mesh = unpackMesh(mesh);
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
   const attr = (loc, arr, size) => {
     const b = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, b);
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, arr instanceof Float32Array ? arr : new Float32Array(arr), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
   };
@@ -1105,7 +1143,7 @@ function uploadMesh(mesh) {
   else gl.vertexAttrib3f(4, 1, 1, 1);
   const ib = gl.createBuffer();
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(mesh.indices), gl.STATIC_DRAW);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices instanceof Uint32Array ? mesh.indices : new Uint32Array(mesh.indices), gl.STATIC_DRAW);
   gl.bindVertexArray(null);
   return { vao, count: mesh.indices.length };
 }
@@ -1119,6 +1157,7 @@ const parts = Object.fromEntries(DATA.parts.map((p) => [p.name, {
 // 環境（由 Rust 產生，在 environment_data.js；沒有的話就只顯示原本的點陣地面）
 const ENV = window.ENVIRONMENT_DATA || null;
 const ENV_MAT = { env: 0, fence: 1, sign: 2 };
+if (ENV) for (const p of ENV.parts) if (p.mesh.packed) p.mesh = unpackMesh(p.mesh);   // 先解壓縮（地面的頂點也要拿來算高度）
 const envParts = ENV ? ENV.parts.map((p) => ({ name: p.name, mat: ENV_MAT[p.material], ...uploadMesh(p.mesh) })) : [];
 if (ENV) CONFIG.flight.floorY = ENV.params.ground_y;
 
@@ -1139,7 +1178,7 @@ gl.bindVertexArray(moteVao);
     arr.push((Math.random() - 0.5) * 26, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 26, Math.random());
   }
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+  gl.bufferData(gl.ARRAY_BUFFER, arr instanceof Float32Array ? arr : new Float32Array(arr), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0);
   gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
 }
@@ -1192,7 +1231,7 @@ const clockEl = document.getElementById('clock');
 const fungusEl = document.getElementById('fungusCount');
 const offspringEl = document.getElementById('offspring');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-22';
+const VIEWER_VERSION = '20261224-23';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {

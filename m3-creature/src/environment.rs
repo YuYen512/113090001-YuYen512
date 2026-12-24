@@ -20,6 +20,7 @@ use crate::math::Vec3;
 use crate::mesh::Mesh;
 use std::f32::consts::{PI, TAU};
 
+pub mod apartments;
 mod cooling_pool;
 mod overgrowth;
 
@@ -28,6 +29,8 @@ const KIND_CONCRETE: f32 = 1.0;
 const KIND_METAL: f32 = 2.0;
 const KIND_PLANT: f32 = 3.0;
 const KIND_TOWER: f32 = 4.0;
+/// 室內刷了油漆的牆（著色器會畫出一塊塊剝落、露出底下的水泥）
+const KIND_PAINT: f32 = 5.0;
 
 /// 一棟半崩塌的建築
 pub struct Ruin {
@@ -73,6 +76,8 @@ pub struct EnvironmentConfig {
     pub pool_site: (f32, f32),
     /// 散布在世界各處的樹：(總共幾棵, 其中幾成是枯樹)
     pub forest: (usize, f32),
+    /// 蘇聯式公寓社區（見 apartments.rs）
+    pub apartments: Vec<apartments::Block>,
 }
 
 impl Default for EnvironmentConfig {
@@ -81,7 +86,7 @@ impl Default for EnvironmentConfig {
             seed: 1986,
             ground_y: -3.0,
             flat_radius: 14.0,
-            ground_size: 420.0,
+            ground_size: 420.0 * 164.0 / 110.0, // 使用者：住宅區要離核電廠一段距離 → 地面加大
             ruins: vec![
                 Ruin { x: -22.0, z: -24.0, width: 26.0, depth: 16.0, floors: 3, yaw_deg: 12.0, collapse_side: 1.0 },
                 Ruin { x: 20.0, z: -34.0, width: 18.0, depth: 14.0, floors: 2, yaw_deg: -20.0, collapse_side: -1.0 },
@@ -102,7 +107,23 @@ impl Default for EnvironmentConfig {
             cars: vec![(9.0, 10.0, 30.0), (-15.0, 4.0, 110.0), (25.0, -3.0, -40.0), (-28.0, -5.0, 70.0), (3.0, -47.0, 15.0)],
             fence_collapse: 3,
             pool_site: (0.0, 52.0),
-            forest: (60, 0.4),        // 使用者：可以多一點樹（像車諾比照片：活的樹都偏枯黃，還有很多光禿禿的枯樹）
+            forest: (200, 0.35),      // 使用者：可以多一點樹（像車諾比照片：活的樹都偏枯黃，還有很多光禿禿的枯樹）；蓋了公寓之後再加多
+            // 使用者：建築的範圍大一點 → 東邊一整片公寓社區、北邊和西邊幾棟、西南邊一棟有屋頂標語鐵架的飯店
+            // 使用者：建築的範圍大一點、要離核電廠一段距離 → 核電廠（冷卻塔、工廠）在南邊，住宅區在北邊 250 公尺以外
+            // （真實的普里皮亞季離核電廠大約 3 公里）。中間是一個廣場和有標語鐵架的飯店
+            apartments: vec![
+                apartments::Block { x: 0.0, z: 128.0, yaw_deg: 0.0, bays: 12, floors: 6, sign: true },
+                apartments::Block { x: -48.0, z: 165.0, yaw_deg: 0.0, bays: 18, floors: 9, sign: false },
+                apartments::Block { x: 48.0, z: 165.0, yaw_deg: 0.0, bays: 18, floors: 9, sign: false },
+                apartments::Block { x: -48.0, z: 222.0, yaw_deg: 0.0, bays: 18, floors: 9, sign: false },
+                apartments::Block { x: 48.0, z: 222.0, yaw_deg: 0.0, bays: 16, floors: 12, sign: false },
+                apartments::Block { x: 0.0, z: 195.0, yaw_deg: 90.0, bays: 6, floors: 5, sign: false },
+                apartments::Block { x: 125.0, z: 195.0, yaw_deg: 90.0, bays: 16, floors: 9, sign: false },
+                apartments::Block { x: -125.0, z: 195.0, yaw_deg: 90.0, bays: 14, floors: 5, sign: false },
+                apartments::Block { x: 120.0, z: 120.0, yaw_deg: -25.0, bays: 12, floors: 5, sign: false },
+                apartments::Block { x: -118.0, z: 118.0, yaw_deg: 25.0, bays: 14, floors: 9, sign: false },
+                apartments::Block { x: 0.0, z: 262.0, yaw_deg: 0.0, bays: 20, floors: 12, sign: false },
+            ],
         }
     }
 }
@@ -168,7 +189,8 @@ fn solid_beam(solid: &mut Solid, a: Vec3, b: Vec3, thickness: f32, s: &Surface) 
     solid.boxes.push(BoxCollider { center: (a + b) * 0.5, axes: [ax, ay, az], half: [len * 0.5, thickness * 0.5, thickness * 0.5] });
 }
 
-pub const GROUND_GRID: usize = 110;
+// 每格 420/110 ≈ 3.82 公尺；地面加大時格數跟著加（兩邊各加 27 格），格線位置才不會變（洞口要對齊格線）
+pub const GROUND_GRID: usize = 164;
 
 pub struct Environment {
     /// 地面
@@ -709,6 +731,9 @@ fn build_forest(cfg: &EnvironmentConfig, rng: &mut Rng, solid: &mut Solid, plant
     for &(x, z, _) in &cfg.cars {
         keep_out.push((x, z, 5.0));
     }
+    for b in &cfg.apartments {
+        keep_out.push(apartments::footprint(b));
+    }
     let near_fence = |x: f32, z: f32| {
         cfg.fences.iter().any(|f| {
             let (ax, az, bx, bz) = (f.a.0, f.a.1, f.b.0, f.b.1);
@@ -722,7 +747,7 @@ fn build_forest(cfg: &EnvironmentConfig, rng: &mut Rng, solid: &mut Solid, plant
     let mut tries = 0;
     while placed.len() < count && tries < count * 60 {
         tries += 1;
-        let r = rng.range(18.0, 150.0);
+        let r = rng.range(18.0, 280.0);
         let a = rng.range(0.0, TAU);
         let (x, z) = (a.cos() * r, a.sin() * r);
         // 起點到洞口的那條路上不要有樹：牠飛去冷卻池時是直直飛過去的，不會繞路
@@ -1092,6 +1117,7 @@ pub fn build(cfg: &EnvironmentConfig) -> Environment {
     cooling_pool::carve(&mut plants, &pool);
     cooling_pool::carve(&mut structures.mesh, &pool);
     cooling_pool::build(cfg, &mut rng, &mut structures, &mut plants);
+    apartments::build(cfg, &mut structures, &mut plants);
 
     // 探索點：每塊警告牌前面（從警告牌的四個角算出中心和朝向）
     for q in 0..signs.positions.len() / 4 {
@@ -1118,7 +1144,10 @@ impl Environment {
         let parts: Vec<String> = self
             .parts()
             .iter()
-            .map(|(name, mat, mesh)| format!("{{\"name\":\"{}\",\"material\":\"{}\",\"mesh\":{}}}", name, mat, mesh.to_json_with(2)))
+            .map(|(name, mat, mesh)| {
+                let m = mesh.to_packed_json();
+                format!("{{\"name\":\"{}\",\"material\":\"{}\",\"mesh\":{}}}", name, mat, m)
+            })
             .collect();
         let f = |x: f32| crate::mesh::fmt_dec(x, 3);
         let v = |p: Vec3| format!("{},{},{}", f(p.x), f(p.y), f(p.z));
