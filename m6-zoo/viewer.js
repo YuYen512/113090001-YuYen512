@@ -1383,7 +1383,7 @@ const offspringEl = document.getElementById('offspring');
 const lifeEl = document.getElementById('lifeText');
 const radEl = document.getElementById('radText');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-41';
+const VIEWER_VERSION = '20261224-42';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
@@ -3170,18 +3170,18 @@ function updateLife(dt) {
     return;
   }
   life.t += dt;
+  // FIXED(D49): 要等身體真的碰到地面才開始長（使用者），不再用「掉下去幾秒後」當備案
   // FIXED(D47): 臨終時、身體一落地就開始長真菌，從身體邊緣一圈一圈往外長（使用者：臨終的時候真菌要從身體周邊開始長）
   const startBloom = () => {
     life.bloomed = true;
     life.bloom = [flight.pos[0], flight.pos[1] - belowDistance(flight.pos), flight.pos[2]];
     bloomAt(life.bloom);
   };
-  if (life.stage === 'dying' && !life.bloomed && life.t > LF.fallAt + 0.5 && (belowDistance(flight.pos) < 0.45 || life.t > LF.fallAt + 3)) startBloom();
+  if ((life.stage === 'dying' || life.stage === 'passing') && !life.bloomed && bodyOnGround) startBloom();   // 從比較高的地方掉下來時，可能光熄了還沒落地：落地才長
   if (life.stage === 'dying' && life.t >= LF.dyingTime) {
     life.stage = 'passing'; life.t = 0;
-    if (!life.bloomed) startBloom();
     breedMsg = { text: '光熄了……地上慢慢長出真菌', until: breedClock + 4 };
-  } else if (life.stage === 'passing' && life.t >= LF.passTime) {
+  } else if (life.stage === 'passing' && life.t >= LF.passTime && (life.bloomed || life.t > LF.passTime + 15)) {
     if (!life.noHandover) handOver();                      // 導覽的結尾：停在倒下的畫面，不換下一代
   }
 }
@@ -3802,6 +3802,7 @@ function wingIsClear(root, side, angle) {
 }
 
 const WF0 = CONFIG.wingFold;
+let bodyOnGround = false;
 let deadDrop = 0;                  // 死去時，畫面上的身體比飛行的位置低多少（鏡頭要跟著身體往下）
 function animate(t, dt) {
   // 在空中移動時一定是飛行姿態；停下來後回到選擇的模式
@@ -3868,6 +3869,8 @@ function animate(t, dt) {
   // 死去：身體真的躺到地上（飛行時至少離地 groundClearance，這裡只在畫面上把身體往下放）
   // 只在快到地面的那一段才把身體放下來（從高處掉下來時，身體跟著實際的位置往下掉，不會瞬間移到地上）
   deadDrop = dead * Math.min(Math.max(0, belowDistance(flight.pos) - 0.42), CONFIG.flight.groundClearance - 0.42 + 0.3);
+  // 身體真的碰到地面了嗎：已經躺平、看得到的身體離地面不到 0.5 公尺、不再往下掉（真菌要等到這時候才開始長）
+  bodyOnGround = dead > 0.97 && belowDistance(flight.pos) - deadDrop < 0.5 && Math.abs(flight.vy) < 0.15;
   const anchor = [flight.pos[0], flight.pos[1] + bob - deadDrop, flight.pos[2]];
   const anchorYaw = flight.heading + deg(4) * Math.sin(t * 0.37) * (1 - sk);
   const root = Mat.chain(
