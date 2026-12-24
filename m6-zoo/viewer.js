@@ -1340,14 +1340,28 @@ gl.bindVertexArray(null);
 const cam = { ...CONFIG.camera, target: [0, 0, 0], actual: CONFIG.camera.distance };   // actual = 鏡頭實際的距離（被牆擋住時會比 distance 近）
 let dragging = null;
 
-canvas.addEventListener('pointerdown', (e) => { dragging = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); });
+// 拖曳旋轉視角；平板上兩指捏合可以縮放（使用者用平板展示）
+const touches = new Map();
+let pinch = null;
+canvas.addEventListener('pointerdown', (e) => {
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  canvas.setPointerCapture(e.pointerId);
+  if (touches.size === 2) { const [p, q] = [...touches.values()]; pinch = { d: Math.hypot(p.x - q.x, p.y - q.y), dist: cam.distance }; dragging = null; }
+  else if (touches.size === 1) dragging = { x: e.clientX, y: e.clientY };
+});
 canvas.addEventListener('pointermove', (e) => {
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && touches.size === 2) {
+    const [p, q] = [...touches.values()], d = Math.hypot(p.x - q.x, p.y - q.y);
+    if (d > 10) cam.distance = Math.max(cam.min, Math.min(cam.max, pinch.dist * pinch.d / d));   // 兩指張開 → 拉近
+    return;
+  }
   if (!dragging) return;
   cam.yaw -= (e.clientX - dragging.x) * 0.006;
   cam.pitch = Math.max(-0.5, Math.min(1.3, cam.pitch + (e.clientY - dragging.y) * 0.005));
   dragging = { x: e.clientX, y: e.clientY };
 });
-const endDrag = () => { dragging = null; };
+const endDrag = (e) => { touches.delete(e.pointerId); if (touches.size < 2) pinch = null; dragging = null; };
 canvas.addEventListener('pointerup', endDrag);
 canvas.addEventListener('pointercancel', endDrag);
 canvas.addEventListener('wheel', (e) => {
@@ -1369,7 +1383,7 @@ const offspringEl = document.getElementById('offspring');
 const lifeEl = document.getElementById('lifeText');
 const radEl = document.getElementById('radText');
 // 面板最下面的版本號：顯示的是現在真正在跑的程式版本（瀏覽器用了舊的暫存時，這裡會是舊的或沒有這一行）
-const VIEWER_VERSION = '20261224-37';
+const VIEWER_VERSION = '20261224-38';
 { const v = document.getElementById('version'); if (v) { v.textContent = VIEWER_VERSION; v.style.opacity = ''; } }
 const modeButtons = document.querySelectorAll('.seg button[data-mode]');
 function setMode(m) {
@@ -1404,6 +1418,11 @@ function makeCollapsible(container, toggle) {
 makeCollapsible(document.getElementById('pane'), document.getElementById('paneToggle'));
 const keysFolder = document.getElementById('keysFolder');
 makeCollapsible(keysFolder, keysFolder.querySelector('.folder-title'));
+// 平板、手機（沒有滑鼠、通常也沒有鍵盤）：鍵盤操作的說明先收起來，面板短一點（點標題可以再打開）
+if (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) {
+  keysFolder.classList.add('closed');
+  keysFolder.querySelector('.folder-title').setAttribute('aria-expanded', 'false');
+}
 
 
 // 按著的按鍵
@@ -3508,6 +3527,14 @@ function stopTour() {
   brain.state = 'manual'; brain.input = null; brain.idle = 0;
   tourSay('');
 }
+// 導覽按鈕（平板沒有鍵盤，用點的；使用者）
+const tourBtn = document.getElementById('tourBtn');
+if (tourBtn) tourBtn.addEventListener('click', () => { toggleTour(); tourBtn.blur(); });
+function updateTourButton() {
+  if (!tourBtn) return;
+  const t = tour.active ? '■ 停止導覽' : tour.done ? '↻ 重看導覽' : '▶ 一鍵導覽（約 4 分鐘）';
+  if (tourBtn.textContent !== t) { tourBtn.textContent = t; tourBtn.classList.toggle('on', tour.active); }
+}
 function toggleTour() {
   if (tour.active) { stopTour(); breedMsg = { text: '導覽停止了', until: breedClock + 2 }; return; }
   if (tour.done) { remains.length = 0; }
@@ -3515,6 +3542,7 @@ function toggleTour() {
   startTour();
 }
 function updateTour(dt) {
+  updateTourButton();
   if (!tour.active) { if (tourFade.style.opacity !== '0') tourFade.style.opacity = '0'; return; }
   const S = TOUR[tour.i];
   // 換場景（瞬間移到別的地方）的前後：這一段最後淡出成黑畫面，下一段開始時黑一下再淡入（使用者）

@@ -25,7 +25,8 @@
   canvas { display: block; width: 100vw; height: 100vh; touch-action: none; cursor: grab; }
   canvas:active { cursor: grabbing; }
 
-  #pane { position: fixed; left: 12px; top: 12px; width: 236px; max-width: calc(100vw - 24px);
+  /* 使用者：控制面板太長、超出螢幕 → 改成寬一點的長方形（左邊狀態、右邊操作說明），太高的話可以捲動 */
+  #pane { position: fixed; left: 12px; top: 12px; width: 620px; max-width: calc(100vw - 24px); max-height: calc(100vh - 24px); overflow-y: auto;
     background: var(--pane-bg); border-radius: 6px; backdrop-filter: blur(8px);
     box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35); font-size: 11.5px; line-height: 1; user-select: none; }
   .pane-title { all: unset; display: flex; align-items: center; justify-content: flex-end; width: 100%;
@@ -38,7 +39,29 @@
     border-top: 5px solid var(--pane-label); transition: transform 0.15s; }
   #pane.closed .caret { transform: rotate(-90deg); }
   #pane.closed .pane-body { display: none; }
-  .pane-body { padding: 4px 0 6px; border-top: 1px solid var(--pane-line); }
+  .pane-body { padding: 4px 0 6px; border-top: 1px solid var(--pane-line);
+    display: grid; grid-template-columns: 250px 1fr; align-items: start; }
+  .pane-col { min-width: 0; }
+  .pane-col + .pane-col { border-left: 1px solid var(--pane-line); }
+  .tour-row { grid-column: 1 / -1; padding: 4px 10px 6px; }
+  .tour-btn { all: unset; display: block; width: 100%; box-sizing: border-box; height: 30px; border-radius: 4px; cursor: pointer;
+    text-align: center; line-height: 30px; font-size: 13px; font-weight: 600; letter-spacing: 0.06em;
+    background: var(--pane-active); color: var(--pane-active-ink); }
+  .tour-btn:hover { filter: brightness(0.92); }
+  .tour-btn:focus-visible { outline: 1px solid var(--pane-label); outline-offset: 2px; }
+  .tour-btn.on { background: var(--pane-field-hover); color: var(--pane-value); }
+  /* 右邊的操作說明排成兩欄 */
+  #keysFolder { margin-top: 0; border-top: 0; }
+  #keysFolder .folder-body { display: grid; grid-template-columns: 1fr 1fr; }
+  #keysFolder.closed .folder-body { display: none; }
+  #keysFolder .row { grid-template-columns: 1fr auto; gap: 4px; padding: 2px 8px; }
+  #keysFolder .label { white-space: normal; line-height: 1.25; }
+  #keysFolder .row.wide { grid-column: 1 / -1; grid-template-columns: 74px 1fr; }
+  /* 螢幕窄的時候（手機、直的平板）變回一欄 */
+  @media (max-width: 660px) {
+    .pane-body { grid-template-columns: 1fr; }
+    .pane-col + .pane-col { border-left: 0; border-top: 1px solid var(--pane-line); }
+  }
 
   .row { display: grid; grid-template-columns: 74px 1fr; align-items: center; gap: 8px;
     min-height: 26px; padding: 2px 10px; }
@@ -88,69 +111,76 @@
     <span class="caret"></span>
   </button>
   <div class="pane-body">
-    <div class="row">
-      <span class="label">狀態</span>
-      <span class="value"><span class="status"><span class="dot"></span><span id="status">飛行中</span></span></span>
-    </div>
-    <div class="row">
-      <span class="label">時間</span>
-      <span class="value"><span class="status"><span id="clock">夜晚 21:30</span></span></span>
-    </div>
-    <div class="row">
-      <span class="label">體力</span>
-      <span class="value"><span class="meter"><span id="staminaBar"></span></span><span id="staminaText" class="meter-num">100%</span></span>
-    </div>
-    <div class="row">
-      <span class="label">真菌</span>
-      <span class="value"><span class="status"><span id="fungusCount">0 片</span></span></span>
-    </div>
-    <div class="row">
-      <span class="label">後代</span>
-      <span class="value"><span class="status"><span id="offspring">卵 0 · 幼體 0</span></span></span>
-    </div>
-    <div class="row">
-      <span class="label">一生</span>
-      <span class="value"><span class="status"><span id="lifeText">第 1 代 · 第 1 天 · 壯年</span></span></span>
-    </div>
-    <div class="row">
-      <span class="label">輻射</span>
-      <span class="value"><span class="status"><span id="radText">很弱</span></span></span>
-    </div>
-    <div class="row">
-      <span class="label">模式</span>
-      <span class="value seg" role="group" aria-label="模式">
-        <button type="button" data-mode="fly" aria-pressed="true">飛行</button>
-        <button type="button" data-mode="hover" aria-pressed="false">漂浮</button>
-        <button type="button" data-mode="sleep" aria-pressed="false">睡覺</button>
-      </span>
+    <!-- 一鍵導覽（平板沒有鍵盤，用點的） -->
+    <div class="tour-row"><button type="button" class="tour-btn" id="tourBtn">▶ 一鍵導覽（約 4 分鐘）</button></div>
+
+    <div class="pane-col">
+      <div class="row">
+        <span class="label">狀態</span>
+        <span class="value"><span class="status"><span class="dot"></span><span id="status">飛行中</span></span></span>
+      </div>
+      <div class="row">
+        <span class="label">時間</span>
+        <span class="value"><span class="status"><span id="clock">夜晚 21:30</span></span></span>
+      </div>
+      <div class="row">
+        <span class="label">體力</span>
+        <span class="value"><span class="meter"><span id="staminaBar"></span></span><span id="staminaText" class="meter-num">100%</span></span>
+      </div>
+      <div class="row">
+        <span class="label">真菌</span>
+        <span class="value"><span class="status"><span id="fungusCount">0 片</span></span></span>
+      </div>
+      <div class="row">
+        <span class="label">後代</span>
+        <span class="value"><span class="status"><span id="offspring">卵 0 · 幼體 0</span></span></span>
+      </div>
+      <div class="row">
+        <span class="label">一生</span>
+        <span class="value"><span class="status"><span id="lifeText">第 1 代 · 第 1 天 · 壯年</span></span></span>
+      </div>
+      <div class="row">
+        <span class="label">輻射</span>
+        <span class="value"><span class="status"><span id="radText">很弱</span></span></span>
+      </div>
+      <div class="row">
+        <span class="label">模式</span>
+        <span class="value seg" role="group" aria-label="模式">
+          <button type="button" data-mode="fly" aria-pressed="true">飛行</button>
+          <button type="button" data-mode="hover" aria-pressed="false">漂浮</button>
+          <button type="button" data-mode="sleep" aria-pressed="false">睡覺</button>
+        </span>
+      </div>
+      <div class="row">
+        <span class="label">聲音</span>
+        <span class="value seg" role="group" aria-label="聲音" style="grid-template-columns:1fr 1fr">
+          <button type="button" data-sound="off" aria-pressed="true">關</button>
+          <button type="button" data-sound="on" aria-pressed="false">開</button>
+        </span>
+      </div>
+      <div class="row"><span class="label">版本</span><span class="value" id="version" style="opacity:0.6">（舊版：請按 Ctrl+Shift+R）</span></div>
     </div>
 
-    <div class="row">
-      <span class="label">聲音</span>
-      <span class="value seg" role="group" aria-label="聲音" style="grid-template-columns:1fr 1fr">
-        <button type="button" data-sound="off" aria-pressed="true">關</button>
-        <button type="button" data-sound="on" aria-pressed="false">開</button>
-      </span>
-    </div>
-
-    <div class="folder" id="keysFolder">
-      <button class="folder-title" type="button" aria-expanded="true"><span class="caret"></span>操作</button>
-      <div class="folder-body">
-        <div class="row"><span class="label">前進／後退</span><span class="value"><kbd>W</kbd><kbd>S</kbd><span class="sep">或</span><kbd>↑</kbd><kbd>↓</kbd></span></div>
-        <div class="row"><span class="label">轉向</span><span class="value"><kbd>A</kbd><kbd>D</kbd><span class="sep">或</span><kbd>←</kbd><kbd>→</kbd></span></div>
-        <div class="row"><span class="label">上升</span><span class="value"><kbd>Space</kbd><kbd>E</kbd></span></div>
-        <div class="row"><span class="label">下降</span><span class="value"><kbd>Shift</kbd><kbd>Q</kbd></span></div>
-        <div class="row"><span class="label">飛行／漂浮</span><span class="value"><kbd>M</kbd></span></div>
-        <div class="row"><span class="label">睡覺／醒來</span><span class="value"><kbd>Z</kbd></span></div>
-        <div class="row"><span class="label">時間快轉</span><span class="value"><kbd>T</kbd></span></div>
-        <div class="row"><span class="label">分裂（冷卻池邊）</span><span class="value"><kbd>R</kbd></span></div>
-        <div class="row"><span class="label">到冷卻池／回去</span><span class="value"><kbd>P</kbd></span></div>
-        <div class="row"><span class="label">呼喚（叫一聲）</span><span class="value"><kbd>C</kbd></span></div>
-        <div class="row"><span class="label">快速變老</span><span class="value"><kbd>G</kbd></span></div>
-        <div class="row"><span class="label">下雨／停雨</span><span class="value"><kbd>Y</kbd></span></div>
-        <div class="row"><span class="label">一鍵導覽（約 3 分鐘）</span><span class="value"><kbd>V</kbd></span></div>
-        <div class="row"><span class="label">視角</span><span class="value">拖曳旋轉<span class="sep">·</span>滾輪縮放</span></div>
-        <div class="row"><span class="label">版本</span><span class="value" id="version" style="opacity:0.6">（舊版：請按 Ctrl+Shift+R）</span></div>
+    <div class="pane-col">
+      <div class="folder" id="keysFolder">
+        <button class="folder-title" type="button" aria-expanded="true"><span class="caret"></span>鍵盤操作</button>
+        <div class="folder-body">
+          <div class="row"><span class="label">前進／後退</span><span class="value"><kbd>W</kbd><kbd>S</kbd></span></div>
+          <div class="row"><span class="label">轉向</span><span class="value"><kbd>A</kbd><kbd>D</kbd></span></div>
+          <div class="row"><span class="label">上升</span><span class="value"><kbd>Space</kbd><kbd>E</kbd></span></div>
+          <div class="row"><span class="label">下降</span><span class="value"><kbd>Shift</kbd><kbd>Q</kbd></span></div>
+          <div class="row"><span class="label">飛行／漂浮</span><span class="value"><kbd>M</kbd></span></div>
+          <div class="row"><span class="label">睡覺／醒來</span><span class="value"><kbd>Z</kbd></span></div>
+          <div class="row"><span class="label">時間快轉</span><span class="value"><kbd>T</kbd></span></div>
+          <div class="row"><span class="label">分裂（冷卻池邊）</span><span class="value"><kbd>R</kbd></span></div>
+          <div class="row"><span class="label">到冷卻池／回去</span><span class="value"><kbd>P</kbd></span></div>
+          <div class="row"><span class="label">呼喚（叫一聲）</span><span class="value"><kbd>C</kbd></span></div>
+          <div class="row"><span class="label">快速變老</span><span class="value"><kbd>G</kbd></span></div>
+          <div class="row"><span class="label">下雨／停雨</span><span class="value"><kbd>Y</kbd></span></div>
+          <div class="row"><span class="label">一鍵導覽</span><span class="value"><kbd>V</kbd></span></div>
+          <div class="row"><span class="label">方向鍵也可以飛</span><span class="value"><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd></span></div>
+          <div class="row wide"><span class="label">視角</span><span class="value">拖曳旋轉<span class="sep">·</span>滾輪（或兩指）縮放</span></div>
+        </div>
       </div>
     </div>
   </div>
@@ -162,6 +192,6 @@
 <script src="creature_data.js"></script>
 <!-- environment_data.js 由 Rust 產生（cargo run） -->
 <script src="environment_data.js"></script>
-<script src="viewer.js?v=20261224-37"></script><!-- 版本號：改了 viewer.js 就把數字加一，瀏覽器才不會用舊的暫存 -->
+<script src="viewer.js?v=20261224-38"></script><!-- 版本號：改了 viewer.js 就把數字加一，瀏覽器才不會用舊的暫存 -->
 </body>
 </html>
