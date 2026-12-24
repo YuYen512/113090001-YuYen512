@@ -1351,6 +1351,7 @@ canvas.addEventListener('wheel', (e) => {
 
 let mode = CONFIG.startMode;
 let flyBlend = mode === 'fly' ? 1 : 0;
+// FIXED(D36): sleepBlend 只有畫面更新（animate）時才會變；自動檢查直接呼叫 updateFlight 時要先把它歸零（見 debug/check_runtime.py 的 reset）
 let sleepBlend = 0;
 const statusEl = document.getElementById('status');
 const staminaBar = document.getElementById('staminaBar');
